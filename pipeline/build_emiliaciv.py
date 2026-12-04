@@ -190,6 +190,25 @@ HUBS_RAW = [
     {"id": "air_frl", "kind": "airport", "code": "FRL", "name": "Aeroporto Luigi Ridolfi di Forlì", "metric": "130K passeggeri/anno", "lon": 12.0697, "lat": 44.1947},
 ]
 
+# Vette e valichi appenninici iconici dell'Emilia-Romagna per la Lente Orografica
+PEAKS_RAW = [
+    {"id": "pk_cimone", "name": "Monte Cimone", "kind": "peak", "elevM": 2165, "prov": "MO", "lon": 10.7014, "lat": 44.1939},
+    {"id": "pk_cusna", "name": "Monte Cusna", "kind": "peak", "elevM": 2121, "prov": "RE", "lon": 10.3911, "lat": 44.2872},
+    {"id": "pk_prado", "name": "Monte Prado", "kind": "peak", "elevM": 2054, "prov": "RE", "lon": 10.4050, "lat": 44.2494},
+    {"id": "pk_succiso", "name": "Alpe di Succiso", "kind": "peak", "elevM": 2017, "prov": "RE/MS", "lon": 10.1972, "lat": 44.3311},
+    {"id": "pk_corno", "name": "Corno alle Scale", "kind": "peak", "elevM": 1945, "prov": "BO", "lon": 10.8256, "lat": 44.1225},
+    {"id": "pk_orsaro", "name": "Monte Orsaro", "kind": "peak", "elevM": 1831, "prov": "PR", "lon": 9.9978, "lat": 44.4167},
+    {"id": "pk_maggiorasca", "name": "Monte Maggiorasca", "kind": "peak", "elevM": 1804, "prov": "PR/GE", "lon": 9.4864, "lat": 44.5444},
+    {"id": "pk_falterona", "name": "Monte Falterona", "kind": "peak", "elevM": 1654, "prov": "FC/FI", "lon": 11.7072, "lat": 43.8772},
+    {"id": "pk_fumaiolo", "name": "Monte Fumaiolo", "kind": "peak", "elevM": 1407, "prov": "FC", "lon": 12.0789, "lat": 43.7867},
+    {"id": "pk_bismantova", "name": "Pietra di Bismantova", "kind": "peak", "elevM": 1047, "prov": "RE", "lon": 10.4150, "lat": 44.4186},
+    {"id": "ps_abetone", "name": "Passo dell'Abetone", "kind": "pass", "elevM": 1388, "prov": "MO/PT", "lon": 10.6650, "lat": 44.1456},
+    {"id": "ps_mandrioli", "name": "Passo dei Mandrioli", "kind": "pass", "elevM": 1173, "prov": "FC/AR", "lon": 11.8694, "lat": 43.8228},
+    {"id": "ps_cisa", "name": "Passo della Cisa", "kind": "pass", "elevM": 1041, "prov": "PR/MS", "lon": 9.9278, "lat": 44.4694},
+    {"id": "ps_muraglione", "name": "Passo del Muraglione", "kind": "pass", "elevM": 907, "prov": "FC/FI", "lon": 11.6561, "lat": 43.9306},
+    {"id": "ps_futa", "name": "Passo della Futa", "kind": "pass", "elevM": 903, "prov": "BO/FI", "lon": 11.2756, "lat": 44.0956},
+]
+
 
 def utm_to_grid(e: float, n: float) -> tuple[float, float]:
     return (e - E_MIN) / HEX_R, (N_MAX - n) / HEX_R
@@ -1604,6 +1623,7 @@ def main() -> None:
     # Calcolo percentili 2°–98° sugli esagoni dell'Emilia-Romagna per le 15 lenti quantitative
     er_only = [h for h in hex_rows if h[2] == 4]
     lens_col_map = {
+        "elevation": 5,
         "density": 11,
         "age": 12,
         "over65": 13,
@@ -1992,8 +2012,89 @@ def main() -> None:
                 out["Tevere"] = sorted(set(t_idxs), key=lambda i: com_pop_map.get(i, 0), reverse=True)
         return out
 
+    def extract_river_basins() -> dict[str, dict]:
+        """Interseca i poligoni ufficiali dei bacini idrografici con la griglia esagonale ER."""
+        out: dict[str, dict] = {}
+        basins_path = CIV_DIR / "er_river_basins.geojson"
+        if not basins_path.exists():
+            return out
+        basins_gdf = gpd.read_file(basins_path).to_crs(CRS_METRIC)
+        er_hex_by_cr = {(int(h[0]), int(h[1])): h for h in er_only}
+        com_pop_map = {int(c["idx"]): int(c["pop"]) for c in comuni_out}
+        er_hex_centroids = er_hex_gdf.copy()
+        er_hex_centroids["centroid"] = er_hex_centroids.geometry.centroid
+
+        sub_children = {
+            "Reno": ["Samoggia", "Savena", "Idice", "Sillaro", "Santerno", "Senio"],
+            "Taro": ["Stirone"],
+            "Idice": ["Savena"],
+        }
+        scope_notes = {
+            "Po": "In mappa è evidenziata la porzione emiliano-romagnola del bacino padano (~71.000 km² totali).",
+            "Tevere": "Sorgente e alta valle romagnola del Tevere (Monte Fumaiolo).",
+            "Adige": "Porzione marginale nel bacino padano/nord-italiano.",
+            "Mincio": "Porzione marginale nel bacino padano/nord-italiano.",
+            "Ticino": "Porzione marginale nel bacino padano/nord-italiano.",
+        }
+
+        for brow in basins_gdf.itertuples(index=False):
+            bname = str(brow.name)
+            bgeom = brow.geometry
+            if bgeom is None or bgeom.is_empty:
+                continue
+            cand = er_hex_centroids[er_hex_centroids.geometry.intersects(bgeom)]
+            chosen_pairs: list[tuple[int, int]] = []
+            for hrow in cand.itertuples(index=False):
+                if hrow.centroid.within(bgeom):
+                    hc, hr = int(hex_records[int(hrow.hid)][0]), int(hex_records[int(hrow.hid)][1])
+                    if (hc, hr) in er_hex_by_cr:
+                        chosen_pairs.append((hc, hr))
+            if not chosen_pairs and not cand.empty:
+                best_hrow = max(
+                    cand.itertuples(index=False),
+                    key=lambda r: float(r.geometry.intersection(bgeom).area),
+                )
+                hc, hr = int(hex_records[int(best_hrow.hid)][0]), int(hex_records[int(best_hrow.hid)][1])
+                if (hc, hr) in er_hex_by_cr:
+                    chosen_pairs.append((hc, hr))
+            if not chosen_pairs:
+                continue
+
+            chosen_pairs = sorted(set(chosen_pairs))
+            elevs = [int(er_hex_by_cr[p][5]) for p in chosen_pairs]
+            pop_tot = sum(int(er_hex_by_cr[p][10]) for p in chosen_pairs)
+            basin_coms = {int(er_hex_by_cr[p][7]) for p in chosen_pairs} | set(
+                river_comuni_map.get(bname, [])
+            )
+            com_set = sorted(
+                basin_coms,
+                key=lambda i: com_pop_map.get(i, 0),
+                reverse=True,
+            )
+            row_dict: dict = {
+                "hexes": [[c, r] for c, r in chosen_pairs],
+                "areaErKm2": round(len(chosen_pairs) * hex_area_km2, 1),
+                "elevMin": min(elevs),
+                "elevMax": max(elevs),
+                "comuniIdxs": com_set,
+                "pop": pop_tot,
+                "source": str(brow.source),
+            }
+            if bname in scope_notes:
+                row_dict["scopeNote"] = scope_notes[bname]
+            out[bname] = row_dict
+
+        for parent_n, kids in sub_children.items():
+            if parent_n in out:
+                avail_kids = [k for k in kids if k in out]
+                if avail_kids:
+                    out[parent_n]["subBasins"] = avail_kids
+        print(f"   Integrati {len(out)} bacini idrografici su griglia esagonale ER")
+        return out
+
     rivers_lines = extract_rivers_structured()
     river_comuni_map = extract_river_comuni()
+    river_basins_map = extract_river_basins()
     roads_lines, road_flares = extract_roads_structured()
     rails_lines = extract_lines_grid("ne_10m_railroads.zip", 350.0)
 
@@ -2029,6 +2130,21 @@ def main() -> None:
     for hb in HUBS_RAW:
         hc, hr, gx, gy = snap_to_hex(hb["lon"], hb["lat"])
         hubs_out.append({**hb, "col": hc, "row": hr, "gx": gx, "gy": gy})
+
+    geo_to_metric = Transformer.from_crs(CRS_GEO, CRS_METRIC, always_xy=True)
+    peaks_out = []
+    for pk in PEAKS_RAW:
+        e, n = geo_to_metric.transform(pk["lon"], pk["lat"])
+        gx, gy = utm_to_grid(e, n)
+        peaks_out.append({
+            "id": pk["id"],
+            "name": pk["name"],
+            "kind": pk["kind"],
+            "elevM": pk["elevM"],
+            "prov": pk["prov"],
+            "gx": round(gx, 2),
+            "gy": round(gy, 2),
+        })
 
     # Centrali elettriche in Emilia-Romagna da WRI GPPD (>= 50 MW o impianti idroelettrici storici regionali)
     with zipfile.ZipFile(CIV_DIR / "WRI_GPPD_v130.zip") as z:
@@ -2148,6 +2264,8 @@ def main() -> None:
         "overlays": {
             "rivers": rivers_lines,
             "riverComuni": river_comuni_map,
+            "riverBasins": river_basins_map,
+            "peaks": peaks_out,
             "roads": roads_lines,
             "roadFlares": road_flares,
             "railways": rails_lines,

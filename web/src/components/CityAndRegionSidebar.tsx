@@ -20,9 +20,13 @@ export interface SidebarProps {
   selectedComuneIdx: number | null;
   selectedParkIdx: number | null;
   selectedRiverName: string | null;
+  showRiverBasin: boolean;
+  isOrographyLens: boolean;
   selectedHexKey: string | null;
   parkReturnTo?: { label: string; onBack: () => void } | null;
   riverReturnTo?: { label: string; onBack: () => void } | null;
+  onToggleRiverBasin: () => void;
+  onSwitchToOrography: () => void;
   onSelectRegion: () => void;
   onSelectSll: (sllIdx: number, enterCityView: boolean) => void;
   onSelectComune: (comIdx: number) => void;
@@ -38,9 +42,13 @@ export function CityAndRegionSidebar({
   selectedComuneIdx,
   selectedParkIdx,
   selectedRiverName,
+  showRiverBasin,
+  isOrographyLens,
   selectedHexKey,
   parkReturnTo,
   riverReturnTo,
+  onToggleRiverBasin,
+  onSwitchToOrography,
   onSelectRegion,
   onSelectSll,
   onSelectComune,
@@ -79,6 +87,18 @@ export function CityAndRegionSidebar({
     () => getRiverProfile(selectedRiverName),
     [selectedRiverName]
   );
+
+  const activeRiverBasin = useMemo(() => {
+    if (!selectedRiverName) return null;
+    return data.overlays.riverBasins?.[selectedRiverName] ?? null;
+  }, [data.overlays.riverBasins, selectedRiverName]);
+
+  const riverBasinComuni = useMemo(() => {
+    if (!activeRiverBasin?.comuniIdxs?.length) return [] as ComuneRow[];
+    return activeRiverBasin.comuniIdxs
+      .map((idx) => data.comuni[idx])
+      .filter((c): c is ComuneRow => Boolean(c));
+  }, [activeRiverBasin, data.comuni]);
 
   const riverCrossedComuni = useMemo(() => {
     if (!selectedRiverName) return [] as ComuneRow[];
@@ -168,7 +188,13 @@ export function CityAndRegionSidebar({
         sidebarRef={sidebarRef}
         activeRiver={activeRiver}
         crossedComuni={riverCrossedComuni}
+        basinData={activeRiverBasin}
+        basinComuni={riverBasinComuni}
+        showRiverBasin={showRiverBasin}
+        isOrographyLens={isOrographyLens}
         riverReturnTo={riverReturnTo}
+        onToggleRiverBasin={onToggleRiverBasin}
+        onSwitchToOrography={onSwitchToOrography}
         onSelectRegion={onSelectRegion}
         onSelectComune={onSelectComune}
         onSelectRiver={onSelectRiver}

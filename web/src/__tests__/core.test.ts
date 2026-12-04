@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { HEX_IDX, LENSES, fmtCompact, sampleRamp } from "../civTypes";
+import {
+  HEX_IDX,
+  LENSES,
+  elevationBand,
+  fmtCompact,
+  sampleHypsometric,
+  sampleRamp,
+} from "../civTypes";
 import { ER_RIVERS_LIST, RIVERS_CATALOG, getRiverProfile } from "../data/riversCatalog";
 import {
   PARKS_WIKI,
@@ -28,8 +35,29 @@ describe("civTypes & HEX_IDX", () => {
     const byId = Object.fromEntries(LENSES.map((l) => [l.id, l.tupleIndex]));
     expect(byId.density).toBe(HEX_IDX.DENSITY);
     expect(byId.income).toBe(HEX_IDX.INCOME);
+    expect(byId.elevation).toBe(HEX_IDX.ELEV);
     expect(byId.forest).toBe(HEX_IDX.FOREST);
     expect(byId.developed).toBe(HEX_IDX.DEVELOPED);
+  });
+
+  it("samples hypsometric elevation ramp and contour bands accurately", () => {
+    const subZero = sampleHypsometric(-3);
+    expect(subZero[2]).toBeGreaterThan(subZero[0]);
+    expect(subZero[2]).toBeGreaterThan(subZero[1]);
+
+    const plain = sampleHypsometric(10);
+    expect(plain[1]).toBeGreaterThan(plain[0]);
+    expect(plain[1]).toBeGreaterThan(plain[2]);
+
+    const crest = sampleHypsometric(1750);
+    expect(crest[0]).toBeGreaterThan(210);
+    expect(crest[1]).toBeGreaterThan(210);
+    expect(crest[2]).toBeGreaterThan(210);
+
+    expect(elevationBand(-2)).toBe(0);
+    expect(elevationBand(50)).toBe(1);
+    expect(elevationBand(200)).toBe(2);
+    expect(elevationBand(1500)).toBe(6);
   });
 
   it("formats compact Italian population/yield numbers", () => {

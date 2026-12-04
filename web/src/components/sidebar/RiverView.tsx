@@ -1,5 +1,5 @@
-import type { RefObject } from "react";
-import { type ComuneRow, fmtCompact } from "../../civTypes";
+import { useEffect, useState, type RefObject } from "react";
+import { type ComuneRow, type RiverBasinData, fmtCompact } from "../../civTypes";
 import { ER_RIVERS_LIST, type RiverProfile } from "../../data/riversCatalog";
 import { CivTip } from "../CivTooltip";
 
@@ -7,7 +7,13 @@ interface RiverViewProps {
   sidebarRef: RefObject<HTMLElement>;
   activeRiver: RiverProfile;
   crossedComuni: ComuneRow[];
+  basinData?: RiverBasinData | null;
+  basinComuni?: ComuneRow[];
+  showRiverBasin: boolean;
+  isOrographyLens: boolean;
   riverReturnTo?: { label: string; onBack: () => void } | null;
+  onToggleRiverBasin: () => void;
+  onSwitchToOrography: () => void;
   onSelectRegion: () => void;
   onSelectComune: (comIdx: number) => void;
   onSelectRiver: (riverName: string, returnTo?: { label: string; onBack: () => void }) => void;
@@ -18,12 +24,27 @@ export function RiverView({
   sidebarRef,
   activeRiver,
   crossedComuni,
+  basinData,
+  basinComuni = [],
+  showRiverBasin,
+  isOrographyLens,
   riverReturnTo,
+  onToggleRiverBasin,
+  onSwitchToOrography,
   onSelectRegion,
   onSelectComune,
   onSelectRiver,
   onClose,
 }: RiverViewProps) {
+  const [comTab, setComTab] = useState<"crossed" | "basin">("crossed");
+
+  useEffect(() => {
+    setComTab("crossed");
+  }, [activeRiver.name]);
+
+  const activeComuniList =
+    comTab === "basin" && basinComuni.length > 0 ? basinComuni : crossedComuni;
+
   return (
     <aside ref={sidebarRef} className="civ-right-sidebar" aria-label={`Scheda ${activeRiver.displayTitle}`}>
       <div className="park-top-nav">
@@ -72,6 +93,29 @@ export function RiverView({
         </div>
       </div>
 
+      <div className="river-actions-row">
+        {basinData && (
+          <button
+            className={`river-action-btn ${showRiverBasin ? "active" : ""}`}
+            onClick={onToggleRiverBasin}
+            title="Mostra o nascondi lo spartiacque del bacino sulla mappa"
+          >
+            🗺 Bacino in mappa {showRiverBasin ? "ON" : "OFF"}
+          </button>
+        )}
+        <button
+          className={`river-action-btn ${isOrographyLens ? "active" : ""}`}
+          onClick={onSwitchToOrography}
+          title="Attiva la lente altimetrica per leggere rilievi, depressioni e valli del bacino"
+        >
+          ⛰ {isOrographyLens ? "Orografia attiva" : "Vedi su Orografia"}
+        </button>
+      </div>
+
+      {basinData?.scopeNote && (
+        <div className="river-scope-note">ℹ {basinData.scopeNote}</div>
+      )}
+
       <div className="park-kpi-grid">
         <CivTip body="Lunghezza complessiva del corso d'acqua principale e classificazione cartografica in EmiliaCiv.">
           <div className="civ-kpi-card river-kpi">
@@ -86,11 +130,21 @@ export function RiverView({
             </small>
           </div>
         </CivTip>
-        <CivTip body="Superficie indicativa del bacino idrografico drenato dal corso d'acqua.">
+        <CivTip
+          body={
+            basinData
+              ? `Superficie idrografica totale ${activeRiver.basinKm2.toLocaleString("it-IT")} km² (${basinData.areaErKm2.toLocaleString("it-IT")} km² nella griglia ER). Fonte: ${basinData.source}.`
+              : "Superficie indicativa del bacino idrografico drenato dal corso d'acqua."
+          }
+        >
           <div className="civ-kpi-card river-kpi">
             <span className="kpi-eyebrow">🗺 BACINO</span>
             <strong>{activeRiver.basinKm2.toLocaleString("it-IT")} km²</strong>
-            <small className="civ-muted">bacino idrografico</small>
+            <small className="civ-muted">
+              {basinData
+                ? `${basinData.areaErKm2.toLocaleString("it-IT")} km² in ER`
+                : "bacino idrografico"}
+            </small>
           </div>
         </CivTip>
         <CivTip body="Portata media annua indicativa alla sezione di chiusura / foce.">
@@ -128,17 +182,69 @@ export function RiverView({
           <span>Centri principali</span>
           <strong>{activeRiver.mainTowns.join(", ")}</strong>
         </div>
+        {basinData && (
+          <>
+            <div className="civ-kv-row">
+              <span>Altimetria bacino (ER)</span>
+              <strong>
+                {basinData.elevMin}–{basinData.elevMax.toLocaleString("it-IT")} m s.l.m.
+              </strong>
+            </div>
+            <div className="civ-kv-row">
+              <span>Residenti nel bacino (ER)</span>
+              <strong>{fmtCompact(basinData.pop)} ab.</strong>
+            </div>
+          </>
+        )}
       </div>
 
-      {crossedComuni.length > 0 && (
+      {basinData?.subBasins && basinData.subBasins.length > 0 && (
         <>
           <div className="civ-section-rule">
-            <span>
-              COMUNI ATTRAVERSATI IN ER ({crossedComuni.length})
-            </span>
+            <span>SOTTOBACINI AFFLUENTI ({basinData.subBasins.length})</span>
           </div>
+          <div className="park-pills-wrap">
+            {basinData.subBasins.map((subName) => (
+              <button
+                key={subName}
+                className="river-pill"
+                onClick={() =>
+                  onSelectRiver(subName, {
+                    label: activeRiver.displayTitle,
+                    onBack: () => onSelectRiver(activeRiver.name, riverReturnTo ?? undefined),
+                  })
+                }
+              >
+                ↘ {subName}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {(crossedComuni.length > 0 || basinComuni.length > 0) && (
+        <>
+          <div className="civ-section-rule">
+            <span>COMUNI E TERRITORIO</span>
+          </div>
+          {basinComuni.length > 0 ? (
+            <div className="river-com-tabs">
+              <button
+                className={`river-com-tab ${comTab === "crossed" ? "active" : ""}`}
+                onClick={() => setComTab("crossed")}
+              >
+                Attraversati ({crossedComuni.length})
+              </button>
+              <button
+                className={`river-com-tab ${comTab === "basin" ? "active" : ""}`}
+                onClick={() => setComTab("basin")}
+              >
+                Nel bacino ({basinComuni.length})
+              </button>
+            </div>
+          ) : null}
           <div className="civ-sll-list">
-            {crossedComuni.map((c) => (
+            {activeComuniList.map((c) => (
               <button
                 key={c.idx}
                 className="civ-sll-row"

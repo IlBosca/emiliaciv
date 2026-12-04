@@ -66,6 +66,14 @@ def main() -> int:
     assert not missing_local, f"Stemmi locali mancanti o vuoti: {missing_local[:10]}"
     assert not missing_wiki, f"Comuni senza wikiUrl valida: {missing_wiki[:10]}"
 
+    assert "elevation" in d["lensStats"], "Statistiche lente elevation mancanti"
+    assert len(d["lensStats"]["elevation"]["hist"]) == 28, "Istogramma elevation deve avere 28 bin"
+
+    peaks = overlays.get("peaks") or []
+    assert len(peaks) == 15, f"Attese 15 vette/passi, trovate {len(peaks)}"
+    for pk in peaks:
+        assert pk["elevM"] > 500 and pk["gx"] > 0 and pk["gy"] > 0, f"Vetta non valida: {pk}"
+
     river_comuni = overlays.get("riverComuni") or {}
     missing_rc = sorted(ER_RIVER_NAMES - set(river_comuni.keys()))
     assert not missing_rc, f"Fiumi ER senza intersezione comunale: {missing_rc}"
@@ -74,12 +82,24 @@ def main() -> int:
             f"Indici comuni non validi per {rname}: {cidxs}"
         )
 
+    river_basins = overlays.get("riverBasins") or {}
+    req_basins = {
+        "Po", "Reno", "Secchia", "Panaro", "Taro", "Trebbia", "Enza", "Parma",
+        "Santerno", "Lamone", "Savio", "Marecchia", "Conca",
+    }
+    missing_basins = sorted(req_basins - set(river_basins.keys()))
+    assert not missing_basins, f"Bacini principali mancanti: {missing_basins}"
+    for bname, bobj in river_basins.items():
+        assert len(bobj.get("hexes", [])) > 0, f"Bacino senza esagoni: {bname}"
+        assert bobj.get("areaErKm2", 0) > 0, f"Area non valida per bacino: {bname}"
+        assert bobj["elevMin"] <= bobj["elevMax"], f"Altitudini non valide per bacino: {bname}"
+
     local_cnt = sum(1 for c in comuni if (c.get("coatUrl") or "").startswith("./coats/"))
     print(
         f"[OK] Validazione superata: {len(comuni)} comuni ({local_cnt} stemmi locali, "
         f"{len(comuni) - len(missing_wiki)}/330 wikiUrl), {len(er_hexes)} esagoni ER, "
         f"scarto pop {pop_diff_ratio:.4%}, {len(er_slls)}+{len(extra_slls)} SLL, "
-        f"{len(river_comuni)} fiumi con intersezioni ISTAT."
+        f"{len(river_comuni)} fiumi, {len(river_basins)} bacini, {len(peaks)} vette/passi."
     )
     return 0
 

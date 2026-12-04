@@ -12,6 +12,7 @@ export type LensId =
   | "industry_share"
   | "knowledge_share"
   | "unemployment"
+  | "elevation"
   | "forest"
   | "farmland"
   | "developed";
@@ -196,6 +197,28 @@ export const LENSES: LensMeta[] = [
     shortFormat: (v) => `${(v * 100).toFixed(1).replace(".", ",")}%`,
     sourceNote: "Censimento permanente ISTAT 2024 (15+ anni)",
     desc: "Persone in cerca di occupazione diviso le forze di lavoro.",
+  },
+  {
+    id: "elevation",
+    category: "Territorio",
+    name: "Orografia",
+    unit: "m",
+    tupleIndex: 5,
+    ramp: [
+      "#5fa8c8",
+      "#6fb57d",
+      "#98c97a",
+      "#d5d887",
+      "#e2be76",
+      "#c98f55",
+      "#9e623d",
+      "#8c7a72",
+      "#e6eaef",
+    ],
+    format: (v) => `${Math.round(v).toLocaleString("it-IT")} m s.l.m.`,
+    shortFormat: (v) => `${Math.round(v).toLocaleString("it-IT")} m`,
+    sourceNote: "Copernicus DEM GLO-90 (quota media esagono + ombreggiatura NW)",
+    desc: "Altimetria ipsometrica non lineare: evidenzia le depressioni sotto il livello del mare (< 0 m), la fascia della Via Emilia e il crinale appenninico.",
   },
   {
     id: "forest",
@@ -641,6 +664,8 @@ export interface EmiliaCivData {
   overlays: {
     rivers: RiverPolyline[];
     riverComuni?: Record<string, number[]>;
+    riverBasins?: Record<string, RiverBasinData>;
+    peaks?: PeakItem[];
     roads: RoadPolyline[];
     roadFlares?: number[][][];
     railways: number[][][];
@@ -649,6 +674,28 @@ export interface EmiliaCivData {
     resources: ResourceItem[];
   };
   hexes: RawHexTuple[];
+}
+
+export interface PeakItem {
+  id: string;
+  name: string;
+  kind: "peak" | "pass";
+  elevM: number;
+  prov: string;
+  gx: number;
+  gy: number;
+}
+
+export interface RiverBasinData {
+  hexes: [number, number][];
+  areaErKm2: number;
+  elevMin: number;
+  elevMax: number;
+  comuniIdxs: number[];
+  pop: number;
+  source: string;
+  scopeNote?: string;
+  subBasins?: string[];
 }
 
 export interface RiverPolyline {
@@ -710,6 +757,62 @@ export function sampleRamp(
     Math.round(c0[1] + (c1[1] - c0[1]) * frac),
     Math.round(c0[2] + (c1[2] - c0[2]) * frac),
   ];
+}
+
+export const HYPSOMETRIC_STOPS: [number, string][] = [
+  [-5, "#4a93b8"],
+  [0, "#6fb57d"],
+  [25, "#98c97a"],
+  [100, "#d5d887"],
+  [250, "#e2be76"],
+  [550, "#c98f55"],
+  [950, "#9e623d"],
+  [1350, "#8c7a72"],
+  [1750, "#e6eaef"],
+];
+
+function lerpRgbStops(
+  val: number,
+  stops: [number, string][]
+): [number, number, number] {
+  if (val <= stops[0][0]) return hexToRgb(stops[0][1]);
+  const last = stops[stops.length - 1];
+  if (val >= last[0]) return hexToRgb(last[1]);
+  for (let i = 0; i < stops.length - 1; i++) {
+    const [e0, h0] = stops[i];
+    const [e1, h1] = stops[i + 1];
+    if (val <= e1) {
+      const t = e1 > e0 ? (val - e0) / (e1 - e0) : 0;
+      const c0 = hexToRgb(h0);
+      const c1 = hexToRgb(h1);
+      return [
+        Math.round(c0[0] + (c1[0] - c0[0]) * t),
+        Math.round(c0[1] + (c1[1] - c0[1]) * t),
+        Math.round(c0[2] + (c1[2] - c0[2]) * t),
+      ];
+    }
+  }
+  return hexToRgb(last[1]);
+}
+
+export function sampleHypsometric(elevM: number): [number, number, number] {
+  if (elevM < 0) {
+    return lerpRgbStops(elevM, [
+      [-5, "#4a93b8"],
+      [-0.1, "#7ec0d8"],
+    ]);
+  }
+  return lerpRgbStops(elevM, HYPSOMETRIC_STOPS.slice(1));
+}
+
+export function elevationBand(elevM: number): number {
+  if (elevM < 0) return 0;
+  if (elevM < 100) return 1;
+  if (elevM < 300) return 2;
+  if (elevM < 600) return 3;
+  if (elevM < 1000) return 4;
+  if (elevM < 1400) return 5;
+  return 6;
 }
 
 export function fmtCompact(n: number): string {

@@ -16,13 +16,16 @@ import {
   type LensId,
   type MapLayerFlags,
   PLACE_KIND_LABELS,
+  type PeakItem,
   RELIEF_NAMES,
   type RawHexTuple,
   type RiverPolyline,
   type RoadPolyline,
   type SllCity,
   type WonderItem,
+  elevationBand,
   fmtCompact,
+  sampleHypsometric,
   sampleRamp,
 } from "../civTypes";
 import { getRiverProfile } from "../data/riversCatalog";
@@ -68,6 +71,7 @@ interface CivMapCanvasProps {
   selectedComuneIdx: number | null;
   selectedParkIdx: number | null;
   selectedRiverName: string | null;
+  showRiverBasin?: boolean;
   selectedHexKey: string | null;
   camera: CameraState;
   onCameraChange: (cam: CameraState) => void;
@@ -127,6 +131,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       selectedComuneIdx,
       selectedParkIdx,
       selectedRiverName,
+      showRiverBasin = true,
       selectedHexKey,
       camera,
       onCameraChange,
@@ -316,6 +321,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       hoverRiverName: string | null;
       hoverWonder: WonderItem | null;
       hoverResource: string | null;
+      hoverPeak: PeakItem | null;
     } | null>(null);
 
     const animRef = useRef<number | null>(null);
@@ -424,6 +430,53 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         return { park, segs };
       });
     }, [data.parks]);
+
+    // Pre-calcola i bordi di salto tra fasce altimetriche per la Lente Orografica
+    const elevationContourSegs = useMemo(() => {
+      const segs: [number, number, number, number][] = [];
+      for (const h of data.hexes) {
+        if (h[2] !== 4) continue;
+        const c = h[0];
+        const r = h[1];
+        const band = elevationBand(Number(h[5] ?? 0));
+        const [gx, gy] = hexToBoard(c, r);
+        const nbOffs = c % 2 === 0 ? EDGE_NEIGHBOR_EVEN : EDGE_NEIGHBOR_ODD;
+        for (let e = 0; e < 6; e++) {
+          const [dc, dr] = nbOffs[e];
+          const nb = getHexAt(c + dc, r + dr);
+          if (!nb || nb[2] !== 4) continue;
+          const nbBand = elevationBand(Number(nb[5] ?? 0));
+          if (band > nbBand) {
+            const v0 = HEX_VERTS[e];
+            const v1 = HEX_VERTS[(e + 1) % 6];
+            segs.push([gx + v0[0], gy + v0[1], gx + v1[0], gy + v1[1]]);
+          }
+        }
+      }
+      return segs;
+    }, [data.hexes, getHexAt]);
+
+    // Pre-calcola il perimetro del bacino idrografico del fiume selezionato
+    const activeRiverBasinEdges = useMemo(() => {
+      if (!selectedRiverName || !showRiverBasin) return null;
+      const basin = data.overlays.riverBasins?.[selectedRiverName];
+      if (!basin || !basin.hexes.length) return null;
+      const keySet = new Set(basin.hexes.map(([c, r]) => `${c},${r}`));
+      const segs: [number, number, number, number][] = [];
+      for (const [c, r] of basin.hexes) {
+        const [gx, gy] = hexToBoard(c, r);
+        const nbOffs = c % 2 === 0 ? EDGE_NEIGHBOR_EVEN : EDGE_NEIGHBOR_ODD;
+        for (let e = 0; e < 6; e++) {
+          const [dc, dr] = nbOffs[e];
+          if (!keySet.has(`${c + dc},${r + dr}`)) {
+            const v0 = HEX_VERTS[e];
+            const v1 = HEX_VERTS[(e + 1) % 6];
+            segs.push([gx + v0[0], gy + v0[1], gx + v1[0], gy + v1[1]]);
+          }
+        }
+      }
+      return { hexes: basin.hexes, segs };
+    }, [data.overlays.riverBasins, selectedRiverName, showRiverBasin]);
 
     // Resize observer
     useEffect(() => {
@@ -813,14 +866,17 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
             } else {
               const p02 = lStats?.p02 ?? 0;
               const p98 = lStats?.p98 ?? 1;
-              const rawRgb = sampleRamp(
-                val,
-                p02,
-                p98,
-                activeLens.ramp,
-                activeLens.log
-              );
-              const hillMod = shade * 12;
+              const rawRgb =
+                lensId === "elevation"
+                  ? sampleHypsometric(val)
+                  : sampleRamp(
+                      val,
+                      p02,
+                      p98,
+                      activeLens.ramp,
+                      activeLens.log
+                    );
+              const hillMod = lensId === "elevation" ? shade * 22 : shade * 12;
               const rCol = Math.max(6, Math.min(255, Math.round(rawRgb[0] + hillMod)));
               const gCol = Math.max(6, Math.min(255, Math.round(rawRgb[1] + hillMod)));
               const bCol = Math.max(8, Math.min(255, Math.round(rawRgb[2] + hillMod)));
@@ -849,6 +905,22 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
             ctx.stroke();
           }
         }
+      }
+
+      // 2b. Curve di livello a gradini tra fasce altimetriche (solo Lente Orografia)
+      if (lensId === "elevation" && elevationContourSegs.length > 0) {
+        ctx.save();
+        ctx.beginPath();
+        for (const [x0, y0, x1, y1] of elevationContourSegs) {
+          const [sx0, sy0] = boardToScreen(x0, y0);
+          const [sx1, sy1] = boardToScreen(x1, y1);
+          ctx.moveTo(sx0, sy0);
+          ctx.lineTo(sx1, sy1);
+        }
+        ctx.strokeStyle = "rgba(32, 22, 12, 0.26)";
+        ctx.lineWidth = R >= 12 ? 1.15 : 0.8;
+        ctx.stroke();
+        ctx.restore();
       }
 
       // 3. Costa adriatica con anelli batimetrici turchesi concentrici e riva sabbiosa
@@ -1354,6 +1426,49 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           ctx.setLineDash([1.3, Math.max(3.2, R * 0.28)]);
           ctx.stroke();
         }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // 6a. Bacino idrografico del fiume selezionato (sotto l'evidenziazione dell'asta)
+      if (activeRiverBasinEdges && layers.rivers) {
+        ctx.save();
+        ctx.fillStyle =
+          lensId === "elevation"
+            ? "rgba(38, 168, 245, 0.24)"
+            : "rgba(56, 189, 248, 0.20)";
+        for (const [c, r] of activeRiverBasinEdges.hexes) {
+          const [gx, gy] = hexToBoard(c, r);
+          const [sx, sy] = boardToScreen(gx, gy);
+          if (
+            sx < -R * 2 ||
+            sx > size.w + R * 2 ||
+            sy < -R * 2 ||
+            sy > size.h + R * 2
+          ) {
+            continue;
+          }
+          traceHex(sx, sy, R + 0.25);
+          ctx.fill();
+        }
+
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        for (const [x0, y0, x1, y1] of activeRiverBasinEdges.segs) {
+          const [sx0, sy0] = boardToScreen(x0, y0);
+          const [sx1, sy1] = boardToScreen(x1, y1);
+          ctx.moveTo(sx0, sy0);
+          ctx.lineTo(sx1, sy1);
+        }
+        ctx.strokeStyle = "rgba(8, 34, 62, 0.72)";
+        ctx.lineWidth = Math.max(3.6, R * 0.30);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#38bdf8";
+        ctx.setLineDash([7, 4]);
+        ctx.lineWidth = Math.max(2.0, R * 0.17);
+        ctx.stroke();
         ctx.setLineDash([]);
         ctx.restore();
       }
@@ -1972,6 +2087,67 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       }
       parkRectsRef.current = placedParkBadges;
 
+      // 12c. Vette e Passi appenninici iconici (visibili su Lente Orografia)
+      if (lensId === "elevation" && data.overlays.peaks && R >= 5.2) {
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        for (const pk of data.overlays.peaks) {
+          const isMajorPeak = pk.kind === "peak" && (pk.elevM >= 1800 || pk.id === "pk_bismantova" || pk.id === "pk_fumaiolo");
+          if (R < 7.2 && !isMajorPeak) continue;
+          const [sx, sy] = boardToScreen(pk.gx, pk.gy);
+          if (sx < -20 || sx > size.w + 20 || sy < -20 || sy > size.h + 20) continue;
+
+          if (pk.kind === "peak") {
+            const sz = Math.max(4.5, Math.min(8.0, R * 0.42));
+            ctx.beginPath();
+            ctx.moveTo(sx, sy - sz);
+            ctx.lineTo(sx - sz * 0.85, sy + sz * 0.72);
+            ctx.lineTo(sx + sz * 0.85, sy + sz * 0.72);
+            ctx.closePath();
+            ctx.fillStyle = "#f8fafc";
+            ctx.strokeStyle = "#2c1d11";
+            ctx.lineWidth = 1.6;
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            // Valico / Passo appenninico (doppio segno orografico a clessidra/rombo)
+            const sz = Math.max(4.0, Math.min(6.5, R * 0.34));
+            ctx.beginPath();
+            ctx.moveTo(sx, sy - sz * 0.85);
+            ctx.lineTo(sx + sz * 0.85, sy);
+            ctx.lineTo(sx, sy + sz * 0.85);
+            ctx.lineTo(sx - sz * 0.85, sy);
+            ctx.closePath();
+            ctx.fillStyle = "#fde68a";
+            ctx.strokeStyle = "#3f2410";
+            ctx.lineWidth = 1.4;
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          const showLbl =
+            (pk.kind === "peak" && (R >= 8.2 || pk.elevM >= 2000)) ||
+            (pk.kind === "pass" && R >= 9.5);
+          if (showLbl) {
+            const shortName = pk.name
+              .replace("Passo dell'", "P. ")
+              .replace("Passo dei ", "P. ")
+              .replace("Passo della ", "P. ")
+              .replace("Passo del ", "P. ");
+            const lblText = `${shortName} ${pk.elevM.toLocaleString("it-IT")} m`;
+            ctx.font = `700 ${R >= 12 ? 10.5 : 9.5}px Inter, sans-serif`;
+            ctx.lineJoin = "round";
+            ctx.strokeStyle = "rgba(18, 12, 8, 0.86)";
+            ctx.lineWidth = 3.2;
+            ctx.strokeText(lblText, sx, sy + 7);
+            ctx.fillStyle = pk.kind === "peak" ? "#fef3c7" : "#fde68a";
+            ctx.fillText(lblText, sx, sy + 7);
+          }
+        }
+        ctx.restore();
+      }
+
       // 13. Etichette Comuni allo zoom ravvicinato (R >= 22) quando non già in Vista Comune
       if (R >= 22 && selectedComuneIdx === null) {
         ctx.font = "500 10px Inter, sans-serif";
@@ -1988,11 +2164,13 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       }
     }, [
       activeLens,
+      activeRiverBasinEdges,
       artAtlas,
       boardToScreen,
       camera,
       cityView,
       data,
+      elevationContourSegs,
       getHexAt,
       layers,
       lensId,
@@ -2159,13 +2337,16 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           mctx.fillStyle = `rgb(${bc[0]},${bc[1]},${bc[2]})`;
         } else {
           const val = Number(h[activeLens.tupleIndex] ?? 0);
-          const rgb = sampleRamp(
-            val,
-            lStats?.p02 ?? 0,
-            lStats?.p98 ?? 1,
-            activeLens.ramp,
-            activeLens.log
-          );
+          const rgb =
+            lensId === "elevation"
+              ? sampleHypsometric(val)
+              : sampleRamp(
+                  val,
+                  lStats?.p02 ?? 0,
+                  lStats?.p98 ?? 1,
+                  activeLens.ramp,
+                  activeLens.log
+                );
           mctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
         }
         mctx.fillRect(px - ms * 0.9, py - ms * 0.9, ms * 1.85, ms * 1.85);
@@ -2320,6 +2501,17 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         }
       }
 
+      let hoverPeak: PeakItem | null = null;
+      if (lensId === "elevation" && data.overlays.peaks && camera.scale >= 5.2) {
+        for (const pk of data.overlays.peaks) {
+          const [px, py] = boardToScreen(pk.gx, pk.gy);
+          if (Math.hypot(sx - px, sy - py) <= 11) {
+            hoverPeak = pk;
+            break;
+          }
+        }
+      }
+
       const [gx, gy] = screenToBoard(sx, sy);
       const hex = pickHexAtBoard(gx, gy);
       setHoverState({
@@ -2331,6 +2523,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         hoverRiverName,
         hoverWonder,
         hoverResource,
+        hoverPeak,
       });
     };
 
@@ -2511,6 +2704,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         {/* TOOLTIP ESAGONO IN STILE ITALIACIV */}
         {hoverState &&
           (hoverState.hoverRiverName ||
+            hoverState.hoverPeak ||
             hoverState.hoverWonder ||
             hoverState.hoverResource ||
             (hoveredHex && hoveredHex[2] >= 3)) && (
@@ -2544,6 +2738,27 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
                   </div>
                 );
               })()}
+              {hoverState.hoverPeak && (
+                <div className="tt-special" style={{ color: "#fde68a", marginBottom: "4px" }}>
+                  <div>
+                    {hoverState.hoverPeak.kind === "peak" ? "⛰" : "⧗"}{" "}
+                    {hoverState.hoverPeak.name} ({hoverState.hoverPeak.elevM.toLocaleString("it-IT")} m s.l.m.)
+                  </div>
+                  <div
+                    style={{
+                      fontWeight: 400,
+                      fontSize: "11px",
+                      color: "#e6dec8",
+                      marginTop: "2px",
+                    }}
+                  >
+                    {hoverState.hoverPeak.kind === "peak"
+                      ? "Vetta appenninica"
+                      : "Passo appenninico"}{" "}
+                    · {hoverState.hoverPeak.prov}
+                  </div>
+                </div>
+              )}
               {hoverState.hoverWonder && (
                 <div className="tt-special">
                   <div>

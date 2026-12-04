@@ -93,6 +93,7 @@ export default function App() {
     onBack: () => void;
   } | null>(null);
   const [selectedRiverName, setSelectedRiverName] = useState<string | null>(null);
+  const [showRiverBasin, setShowRiverBasin] = useState<boolean>(true);
   const [riverReturnTo, setRiverReturnTo] = useState<{
     label: string;
     onBack: () => void;
@@ -374,6 +375,7 @@ export default function App() {
       setParkReturnTo(null);
       setCityView(false);
       setSelectedRiverName(canonicalName);
+      setShowRiverBasin(true);
       setRiverReturnTo(returnTo ?? null);
       setLayers((prev) => ({ ...prev, rivers: true }));
       setRightSidebarOpen(true);
@@ -846,6 +848,7 @@ export default function App() {
           selectedComuneIdx={selectedComuneIdx}
           selectedParkIdx={selectedParkIdx}
           selectedRiverName={selectedRiverName}
+          showRiverBasin={showRiverBasin}
           selectedHexKey={selectedHexKey}
           camera={camera}
           onCameraChange={setCamera}
@@ -865,7 +868,11 @@ export default function App() {
             </div>
             <div className="cvp-row">
               <span className="cvp-pill">🌊</span>
-              <span>corso evidenziato sulla mappa · bacino {selectedRiverObj.basinKm2.toLocaleString("it-IT")} km²</span>
+              <span>
+                {showRiverBasin && data.overlays.riverBasins?.[selectedRiverObj.name]
+                  ? `corso e bacino evidenziati · ${data.overlays.riverBasins[selectedRiverObj.name].areaErKm2.toLocaleString("it-IT")} km² in ER`
+                  : `corso evidenziato sulla mappa · bacino ${selectedRiverObj.basinKm2.toLocaleString("it-IT")} km²`}
+              </span>
             </div>
             <div className="cvp-row">
               <span className="cvp-pill">📍</span>
@@ -977,9 +984,20 @@ export default function App() {
             />
 
             <div className="lg-labels">
-              <span>≤ {activeLens.shortFormat(lStats.p02)}</span>
-              <span>{activeLens.shortFormat(lStats.p50)}</span>
-              <span>≥ {activeLens.shortFormat(lStats.p98)}</span>
+              {lensId === "elevation" ? (
+                <>
+                  <span>&lt; 0 m</span>
+                  <span>100 m</span>
+                  <span>550 m</span>
+                  <span>≥ 1.350 m</span>
+                </>
+              ) : (
+                <>
+                  <span>≤ {activeLens.shortFormat(lStats.p02)}</span>
+                  <span>{activeLens.shortFormat(lStats.p50)}</span>
+                  <span>≥ {activeLens.shortFormat(lStats.p98)}</span>
+                </>
+              )}
             </div>
 
             {legendExpanded && (
@@ -1370,9 +1388,13 @@ export default function App() {
             selectedComuneIdx={selectedComuneIdx}
             selectedParkIdx={selectedParkIdx}
             selectedRiverName={selectedRiverName}
+            showRiverBasin={showRiverBasin}
+            isOrographyLens={lensId === "elevation"}
             selectedHexKey={selectedHexKey}
             parkReturnTo={parkReturnTo}
             riverReturnTo={riverReturnTo}
+            onToggleRiverBasin={() => setShowRiverBasin((v) => !v)}
+            onSwitchToOrography={() => setLensId("elevation")}
             onSelectRegion={() => {
               setSelectedSllIdx(null);
               setSelectedComuneIdx(null);
