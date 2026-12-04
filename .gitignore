@@ -1,0 +1,12 @@
+# Python
+pipeline/.venv/
+pipeline/__pycache__/
+pipeline/data_raw/
+pipeline/data_out/
+
+# Node / Vite
+web/node_modules/
+web/dist/
+web/tsconfig.tsbuildinfo
+*.zip
+.DS_Store

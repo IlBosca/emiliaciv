@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import { HEX_IDX, LENSES, fmtCompact, sampleRamp } from "../civTypes";
+import { ER_RIVERS_LIST, RIVERS_CATALOG, getRiverProfile } from "../data/riversCatalog";
+import {
+  PARKS_WIKI,
+  WONDERS_CATALOG,
+  getComuneWikiUrl,
+  getParkWikiUrl,
+  getWonderInfo,
+} from "../data/wikiCatalog";
+import {
+  HALF_SQRT3,
+  SQRT3,
+  hexToBoard,
+  hitTestRiverLabel,
+  hitTestRiverPolyline,
+  pointToSegmentDistSq,
+} from "../map/mapGeometry";
+
+describe("civTypes & HEX_IDX", () => {
+  it("keeps HEX_IDX aligned with LENSES tupleIndex values", () => {
+    expect(HEX_IDX.COL).toBe(0);
+    expect(HEX_IDX.ROW).toBe(1);
+    expect(HEX_IDX.KIND).toBe(2);
+    expect(HEX_IDX.PLACE_NAME).toBe(27);
+    expect(HEX_IDX.PARK_IDX).toBe(29);
+    expect(HEX_IDX.PARK_SHARE).toBe(30);
+    const byId = Object.fromEntries(LENSES.map((l) => [l.id, l.tupleIndex]));
+    expect(byId.density).toBe(HEX_IDX.DENSITY);
+    expect(byId.income).toBe(HEX_IDX.INCOME);
+    expect(byId.forest).toBe(HEX_IDX.FOREST);
+    expect(byId.developed).toBe(HEX_IDX.DEVELOPED);
+  });
+
+  it("formats compact Italian population/yield numbers", () => {
+    expect(fmtCompact(4_461_998)).toBe("4,46M");
+    expect(fmtCompact(907_154)).toBe("907K");
+    expect(fmtCompact(850)).toBe("850");
+  });
+
+  it("clamps sampleRamp within palette bounds", () => {
+    const ramp = ["#000000", "#ffffff"];
+    expect(sampleRamp(-10, 0, 100, ramp)).toEqual([0, 0, 0]);
+    expect(sampleRamp(200, 0, 100, ramp)).toEqual([255, 255, 255]);
+  });
+});
+
+describe("riversCatalog & wikiCatalog", () => {
+  it("contains 27 ER rivers and 31 total unique profiles with Italian Wikipedia links", () => {
+    expect(ER_RIVERS_LIST.length).toBe(27);
+    expect(Object.keys(RIVERS_CATALOG).length).toBe(31);
+    for (const rv of Object.values(RIVERS_CATALOG)) {
+      expect(rv.lengthKm).toBeGreaterThan(0);
+      expect(rv.wikiUrl.startsWith("https://it.wikipedia.org/wiki/")).toBe(true);
+    }
+    expect(getRiverProfile("  reno  ")?.displayTitle).toBe("Fiume Reno");
+    expect(getRiverProfile("Po di Goro")?.rank).toBe(3);
+  });
+
+  it("covers all 5 UNESCO wonders, 17 parks, and prefers exact Comune wikiUrl", () => {
+    expect(Object.keys(WONDERS_CATALOG).length).toBe(5);
+    expect(Object.keys(PARKS_WIKI).length).toBe(17);
+    expect(getWonderInfo("unesco_bo")?.wikiUrl).toContain("Portici_di_Bologna");
+    expect(getParkWikiUrl("pn_casentinesi")).toContain("Foreste_Casentinesi");
+    expect(
+      getComuneWikiUrl("Medicina", "https://it.wikipedia.org/wiki/Medicina_(Italia)")
+    ).toBe("https://it.wikipedia.org/wiki/Medicina_(Italia)");
+    expect(getComuneWikiUrl("Medicina")).toContain("Medicina_(Italia)");
+  });
+});
+
+describe("mapGeometry", () => {
+  it("converts even and odd hex columns accurately", () => {
+    expect(hexToBoard(0, 0)).toEqual([0, 0]);
+    const [gx1, gy1] = hexToBoard(1, 0);
+    expect(gx1).toBeCloseTo(1.5, 6);
+    expect(gy1).toBeCloseTo(HALF_SQRT3, 6);
+    const [gx2, gy2] = hexToBoard(2, 1);
+    expect(gx2).toBeCloseTo(3.0, 6);
+    expect(gy2).toBeCloseTo(SQRT3, 6);
+  });
+
+  it("performs rotated hitbox hit-testing on river labels", () => {
+    const rects = [
+      { name: "Reno", cx: 200, cy: 150, hw: 24, hh: 11, angle: Math.PI / 6 },
+    ];
+    expect(hitTestRiverLabel(200, 150, rects)?.name).toBe("Reno");
+    expect(hitTestRiverLabel(215, 158, rects)?.name).toBe("Reno");
+    expect(hitTestRiverLabel(260, 200, rects)).toBeUndefined();
+  });
+
+  it("computes segment distance and hits visible river polylines", () => {
+    expect(pointToSegmentDistSq(5, 3, 0, 0, 10, 0)).toBeCloseTo(9, 6);
+    const identity = (gx: number, gy: number): [number, number] => [gx, gy];
+    const rivers = [
+      { n: "Po", r: 1 as const, p: [[0, 100], [100, 100]] },
+      { n: "Rubicone", r: 3 as const, p: [[50, 20], [80, 20]] },
+    ];
+    expect(hitTestRiverPolyline(42, 103, rivers, identity, 10, null)).toBe("Po");
+    // Rank 3 hidden at low zoom R=5 unless selected
+    expect(hitTestRiverPolyline(65, 21, rivers, identity, 5, null)).toBeNull();
+    expect(hitTestRiverPolyline(65, 21, rivers, identity, 14, null)).toBe("Rubicone");
+  });
+});

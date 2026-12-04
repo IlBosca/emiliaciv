@@ -1,0 +1,88 @@
+"""
+Validazione automatica dell'output statico EmiliaCiv (web/public/data/emiliaciv.json + stemmi locali).
+Esegui dopo build_emiliaciv.py per garantire l'integrità dei dati prima del build frontend.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+WEB_PUBLIC = BASE_DIR.parent / "web" / "public"
+DATA_PATH = WEB_PUBLIC / "data" / "emiliaciv.json"
+
+ER_RIVER_NAMES = {
+    "Po", "Reno", "Secchia", "Panaro", "Taro", "Trebbia", "Enza", "Parma",
+    "Santerno", "Lamone", "Savio", "Marecchia", "Nure", "Arda", "Stirone",
+    "Crostolo", "Samoggia", "Savena", "Idice", "Sillaro", "Senio", "Montone",
+    "Ronco", "Rubicone", "Conca", "Po di Goro", "Po di Volano",
+}
+
+
+def main() -> int:
+    assert DATA_PATH.exists(), f"Dataset mancante: {DATA_PATH}"
+    d = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+
+    comuni = d["comuni"]
+    slls = d["slls"]
+    hexes = d["hexes"]
+    overlays = d["overlays"]
+
+    assert len(comuni) == 330, f"Attesi 330 comuni, trovati {len(comuni)}"
+    zero_hex = [c["name"] for c in comuni if c["hexCount"] == 0]
+    assert not zero_hex, f"Comuni con 0 esagoni: {zero_hex}"
+
+    er_hexes = [h for h in hexes if h[2] == 4]
+    assert 2350 <= len(er_hexes) <= 2460, f"Esagoni ER fuori soglia: {len(er_hexes)}"
+
+    tot_com_pop = sum(c["pop"] for c in comuni)
+    tot_hex_pop = sum(h[10] for h in er_hexes)
+    pop_diff_ratio = abs(tot_hex_pop - tot_com_pop) / max(tot_com_pop, 1)
+    assert pop_diff_ratio < 0.002, f"Scarto popolazione troppo alto: {pop_diff_ratio:.4%}"
+
+    er_slls = [s for s in slls if s.get("isERLead")]
+    extra_slls = [s for s in slls if not s.get("isERLead")]
+    assert len(er_slls) == 31, f"Attesi 31 SLL ER-lead, trovati {len(er_slls)}"
+    assert len(extra_slls) == 4, f"Attesi 4 SLL extra-regionali, trovati {len(extra_slls)}"
+
+    missing_coats: list[str] = []
+    missing_local: list[str] = []
+    missing_wiki: list[str] = []
+    for c in comuni:
+        curl = c.get("coatUrl") or ""
+        if not curl:
+            missing_coats.append(c["name"])
+        elif curl.startswith("./coats/"):
+            p = WEB_PUBLIC / curl[2:]
+            if not p.exists() or p.stat().st_size < 200:
+                missing_local.append(c["name"])
+        wurl = c.get("wikiUrl") or ""
+        if not wurl.startswith("https://it.wikipedia.org/wiki/"):
+            missing_wiki.append(c["name"])
+
+    assert not missing_coats, f"Comuni senza coatUrl: {missing_coats[:10]}"
+    assert not missing_local, f"Stemmi locali mancanti o vuoti: {missing_local[:10]}"
+    assert not missing_wiki, f"Comuni senza wikiUrl valida: {missing_wiki[:10]}"
+
+    river_comuni = overlays.get("riverComuni") or {}
+    missing_rc = sorted(ER_RIVER_NAMES - set(river_comuni.keys()))
+    assert not missing_rc, f"Fiumi ER senza intersezione comunale: {missing_rc}"
+    for rname, cidxs in river_comuni.items():
+        assert isinstance(cidxs, list) and all(0 <= i < 330 for i in cidxs), (
+            f"Indici comuni non validi per {rname}: {cidxs}"
+        )
+
+    local_cnt = sum(1 for c in comuni if (c.get("coatUrl") or "").startswith("./coats/"))
+    print(
+        f"[OK] Validazione superata: {len(comuni)} comuni ({local_cnt} stemmi locali, "
+        f"{len(comuni) - len(missing_wiki)}/330 wikiUrl), {len(er_hexes)} esagoni ER, "
+        f"scarto pop {pop_diff_ratio:.4%}, {len(er_slls)}+{len(extra_slls)} SLL, "
+        f"{len(river_comuni)} fiumi con intersezioni ISTAT."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

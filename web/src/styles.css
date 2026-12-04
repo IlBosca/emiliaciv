@@ -1,0 +1,2517 @@
+:root {
+  --ocean: #131e2a;
+  --navy-panel: rgba(16, 25, 37, 0.96);
+  --navy-card: rgba(21, 33, 49, 0.88);
+  --navy-hover: rgba(34, 52, 76, 0.92);
+  --gold: #c9a45c;
+  --gold-bright: #f2c94c;
+  --gold-muted: rgba(201, 164, 92, 0.42);
+  --gold-subtle: rgba(201, 164, 92, 0.22);
+  --parchment: #e8dcc0;
+  --parchment-dim: #a89f8d;
+  --cyan: #5ce6ff;
+  --pos: #7fbf3f;
+  --neg: #e0645e;
+  --serif: "Cinzel", Georgia, serif;
+  --sans: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ocean);
+  color: var(--parchment);
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  color: inherit;
+}
+
+.civ-root {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* --- TOPBAR CIVILIZATION --- */
+.civ-topbar {
+  height: 44px;
+  flex-shrink: 0;
+  background: linear-gradient(180deg, #172434 0%, #0f1824 100%);
+  border-bottom: 1px solid var(--gold);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  gap: 10px;
+  z-index: 40;
+}
+
+.civ-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.civ-star-emblem {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #2a4d82 0%, #142744 100%);
+  border: 1.5px solid var(--gold);
+  color: var(--parchment);
+  font-size: 13px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.civ-top-yield {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 4px 7px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.civ-top-yield:hover {
+  background: rgba(201, 164, 92, 0.12);
+  border-color: var(--gold-subtle);
+}
+
+.civ-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.civ-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #0b121c;
+  border: 1px solid var(--gold-muted);
+  border-radius: 6px;
+  padding: 4px 8px;
+  width: 225px;
+}
+
+.civ-search-wrap:focus-within {
+  border-color: var(--gold-bright);
+}
+
+.civ-search-ico {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.civ-search-wrap input {
+  background: transparent;
+  border: none;
+  outline: none;
+  width: 100%;
+  font-size: 12px;
+  color: var(--parchment);
+}
+
+.civ-search-wrap input::placeholder {
+  color: var(--parchment-dim);
+}
+
+.civ-search-wrap kbd {
+  font-size: 10px;
+  padding: 1px 5px;
+  border: 1px solid var(--gold-subtle);
+  border-radius: 4px;
+  color: var(--parchment-dim);
+}
+
+.civ-search-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 310px;
+  background: var(--navy-panel);
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  padding: 5px;
+  max-height: 320px;
+  overflow-y: auto;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.75);
+  z-index: 80;
+}
+
+.civ-search-item {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.civ-search-item:hover {
+  background: var(--navy-hover);
+}
+
+.civ-search-item strong {
+  display: block;
+  font-size: 12.5px;
+}
+
+.civ-search-item small {
+  color: var(--parchment-dim);
+  font-size: 11px;
+}
+
+.civ-search-tag {
+  font-size: 10px;
+  padding: 2px 6px;
+  border: 1px solid var(--gold-subtle);
+  border-radius: 4px;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.civ-top-icon-btn {
+  width: 30px;
+  height: 28px;
+  border-radius: 5px;
+  background: rgba(25, 38, 56, 0.85);
+  border: 1px solid var(--gold-muted);
+  color: var(--parchment);
+  font-size: 13px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.civ-top-icon-btn:hover,
+.civ-top-icon-btn.active {
+  background: rgba(201, 164, 92, 0.24);
+  border-color: var(--gold-bright);
+}
+
+.civ-rel {
+  position: relative;
+}
+
+.civ-share-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 245px;
+  background: var(--navy-panel);
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.72);
+  z-index: 80;
+}
+
+.civ-share-popover button {
+  padding: 8px 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.civ-share-popover button:hover {
+  background: var(--navy-hover);
+  border-color: var(--gold-subtle);
+}
+
+/* --- AREA CENTRALE & CANVAS --- */
+.civ-stage {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  overflow: hidden;
+}
+
+.civ-canvas-wrap {
+  position: absolute;
+  inset: 0;
+}
+
+.civ-main-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+.civ-hover-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* MINIMAPPA */
+.civ-minimap-frame {
+  position: absolute;
+  left: 12px;
+  bottom: 58px;
+  background: #0d1621;
+  border: 1.5px solid var(--gold);
+  border-radius: 6px;
+  padding: 3px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+  z-index: 15;
+  cursor: pointer;
+}
+
+.civ-minimap-frame canvas {
+  display: block;
+  border-radius: 3px;
+}
+
+/* TOOLTIP ESAGONO */
+.civ-hex-tooltip {
+  position: fixed;
+  pointer-events: none;
+  z-index: 60;
+  min-width: 215px;
+  max-width: 275px;
+  background: rgba(13, 21, 32, 0.96);
+  border: 1px solid var(--gold);
+  border-radius: 7px;
+  padding: 8px 11px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.75);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tt-special {
+  color: var(--gold-bright);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--gold-subtle);
+}
+
+.tt-place {
+  font-size: 13px;
+  color: var(--parchment);
+}
+
+.tt-sll {
+  font-size: 11.5px;
+  color: var(--parchment-dim);
+}
+
+.tt-terrain {
+  font-size: 11.5px;
+  color: var(--gold);
+}
+
+.tt-metric {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--gold-subtle);
+}
+
+.tt-metric strong {
+  color: var(--gold-bright);
+}
+
+.tt-pop-sub {
+  font-size: 10.5px;
+  color: var(--parchment-dim);
+}
+
+/* TARGA VISTA CITTÀ IN ALTO A SINISTRA */
+.civ-cityview-plaque {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 270px;
+  background: var(--navy-panel);
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+  z-index: 20;
+  font-size: 11.5px;
+}
+
+.cvp-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--serif);
+  font-size: 13px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--gold-subtle);
+}
+
+.cvp-cyan-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--cyan);
+}
+
+.cvp-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--parchment-dim);
+}
+
+.cvp-pill {
+  background: #0c141f;
+  border: 1px solid var(--gold-muted);
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 10px;
+  color: var(--parchment);
+  flex-shrink: 0;
+}
+
+/* LEGENDA CON ISTOGRAMMA */
+.civ-legend-card {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 235px;
+  background: var(--navy-panel);
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+  z-index: 22;
+  transition: right 0.2s;
+}
+
+.civ-legend-card.shifted-left {
+  right: 396px;
+}
+
+.lg-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+}
+
+.lg-btns {
+  display: flex;
+  gap: 4px;
+}
+
+.lg-mini-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--gold-muted);
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.lg-mini-btn:hover {
+  border-color: var(--gold-bright);
+}
+
+.lg-ramp {
+  height: 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.lg-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--parchment-dim);
+}
+
+.lg-hist-box {
+  padding-top: 6px;
+  border-top: 1px solid var(--gold-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lg-hist-bars {
+  height: 52px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.lg-bar {
+  flex: 1;
+  background: var(--gold);
+  border-radius: 2px 2px 0 0;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.lg-bar.dim {
+  opacity: 0.24;
+}
+
+.lg-bar:hover {
+  background: var(--cyan);
+}
+
+.lg-source-note {
+  font-size: 10px;
+  color: var(--parchment-dim);
+}
+
+/* BOTTONI ZOOM */
+.civ-zoom-btns {
+  position: absolute;
+  bottom: 62px;
+  right: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 20;
+  transition: right 0.2s;
+}
+
+.civ-zoom-btns.shifted-left {
+  right: 396px;
+}
+
+.civ-zoom-btns button {
+  width: 30px;
+  height: 30px;
+  background: var(--navy-panel);
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.civ-zoom-btns button:hover {
+  background: var(--navy-hover);
+}
+
+.civ-reopen-sb-btn {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  background: var(--navy-panel);
+  border: 1px solid var(--gold);
+  border-radius: 7px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  z-index: 22;
+}
+
+/* --- DOCK INFERIORE --- */
+.civ-bottom-dock {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--navy-panel);
+  border: 1px solid var(--gold);
+  border-radius: 9px;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.72);
+  z-index: 25;
+}
+
+.civ-bottom-dock.shifted-left {
+  left: calc((100vw - 388px) * 0.5);
+}
+
+.civ-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--gold-subtle);
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.civ-dock-btn:hover {
+  background: var(--navy-hover);
+  border-color: var(--gold);
+}
+
+.civ-dock-btn.active {
+  background: rgba(201, 164, 92, 0.24);
+  border-color: var(--gold-bright);
+  color: #fff5dc;
+  font-weight: 600;
+}
+
+.civ-count-badge {
+  background: var(--gold);
+  color: #0e1620;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+}
+
+/* POPOVER LIVELLI MAPPA */
+.civ-layers-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 0;
+  width: 225px;
+  background: var(--navy-panel);
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.78);
+}
+
+.civ-pop-title {
+  font-family: var(--serif);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+  border-bottom: 1px solid var(--gold-subtle);
+  padding-bottom: 5px;
+}
+
+.civ-switch-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.civ-switch-row input {
+  accent-color: var(--gold-bright);
+  width: 15px;
+  height: 15px;
+}
+
+/* MODALE SCEGLI UNA LENTE (6 CATEGORIE) */
+.civ-lens-modal {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  width: 540px;
+  background: var(--navy-panel);
+  border: 1.5px solid var(--gold);
+  border-radius: 10px;
+  padding: 14px 16px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
+}
+
+.civ-lens-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--serif);
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--parchment);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--gold-subtle);
+  margin-bottom: 10px;
+}
+
+.civ-lens-categories {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 16px;
+}
+
+.civ-lens-cat-title {
+  font-family: var(--serif);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+  margin-bottom: 5px;
+}
+
+.civ-lens-cat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.civ-lens-tile {
+  background: var(--navy-card);
+  border: 1px solid var(--gold-subtle);
+  border-radius: 7px;
+  padding: 7px 9px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.civ-lens-tile:hover {
+  border-color: var(--gold);
+  background: var(--navy-hover);
+}
+
+.civ-lens-tile.active {
+  border-color: var(--gold-bright);
+  box-shadow: inset 0 0 0 1px var(--gold-bright);
+  background: rgba(201, 164, 92, 0.16);
+}
+
+.clt-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.clt-bar {
+  height: 4px;
+  border-radius: 999px;
+}
+
+/* --- SIDEBAR DESTRA (REGIONE E VISTA CITTÀ) --- */
+.civ-right-sidebar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  width: 376px;
+  background: var(--navy-panel);
+  border: 1.5px solid var(--gold);
+  border-radius: 9px;
+  padding: 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  box-shadow: -10px 0 34px rgba(0, 0, 0, 0.65);
+  z-index: 30;
+}
+
+.civ-right-sidebar::-webkit-scrollbar,
+.civ-adv-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.civ-right-sidebar::-webkit-scrollbar-thumb,
+.civ-adv-scroll::-webkit-scrollbar-thumb {
+  background: var(--gold-muted);
+  border-radius: 999px;
+}
+
+.civ-sb-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.civ-eyebrow {
+  font-family: var(--serif);
+  font-size: 10px;
+  letter-spacing: 0.11em;
+  color: var(--gold);
+}
+
+.civ-serif-title {
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--parchment);
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+}
+
+.civ-subcode {
+  font-size: 11.5px;
+  color: var(--parchment-dim);
+  margin-top: 2px;
+}
+
+.civ-close-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid var(--gold-muted);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--parchment);
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.civ-close-btn:hover {
+  border-color: var(--gold-bright);
+  background: rgba(201, 164, 92, 0.2);
+}
+
+.civ-pop-headline {
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--gold-subtle);
+}
+
+.civ-pos {
+  color: var(--pos);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.civ-neg {
+  color: var(--neg);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.civ-muted {
+  color: var(--parchment-dim);
+  font-size: 11px;
+}
+
+.civ-section-rule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--serif);
+  font-size: 10.5px;
+  letter-spacing: 0.09em;
+  color: var(--gold);
+  margin-top: 2px;
+}
+
+.civ-section-rule::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--gold-subtle);
+}
+
+.civ-yield-5grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+
+.civ-yield-card {
+  background: var(--navy-card);
+  border: 1px solid var(--gold-subtle);
+  border-radius: 7px;
+  padding: 7px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+}
+
+.yc-icon {
+  font-size: 14px;
+}
+
+.civ-yield-card strong {
+  font-size: 12.5px;
+}
+
+.yc-name {
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: var(--parchment-dim);
+}
+
+.civ-yield-card small {
+  font-size: 9.5px;
+  color: var(--parchment-dim);
+}
+
+.civ-kv-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.civ-kv-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  padding: 4px 0;
+  border-bottom: 1px dashed rgba(201, 164, 92, 0.14);
+}
+
+.civ-sector-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.civ-sec-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.civ-sec-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.civ-sec-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.civ-lq-pill {
+  font-style: normal;
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(127, 191, 63, 0.2);
+  color: #a9e36b;
+  border: 1px solid rgba(127, 191, 63, 0.4);
+}
+
+.civ-sec-num {
+  color: var(--parchment-dim);
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.civ-bar-bg {
+  height: 5px;
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.civ-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.civ-sll-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.civ-sll-row {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 9px;
+  background: var(--navy-card);
+  border: 1px solid var(--gold-subtle);
+  border-radius: 6px;
+  text-align: left;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.civ-sll-row:hover,
+.civ-sll-row.selected {
+  background: var(--navy-hover);
+  border-color: var(--gold);
+}
+
+.civ-sll-spec-sub {
+  font-size: 10.5px;
+  color: var(--gold);
+}
+
+.civ-sll-right {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+}
+
+.civ-sll-right small {
+  font-size: 10.5px;
+  color: var(--parchment-dim);
+}
+
+.civ-comune-spotlight {
+  background: rgba(92, 230, 255, 0.08);
+  border: 1px solid rgba(92, 230, 255, 0.45);
+  border-radius: 8px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.civ-com-spot-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.civ-com-spot-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.civ-com-spot-grid small {
+  display: block;
+  color: var(--parchment-dim);
+  font-size: 10px;
+}
+
+.civ-gold-mini-btn {
+  background: rgba(201, 164, 92, 0.16);
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--parchment);
+  cursor: pointer;
+}
+
+.civ-gold-mini-btn:hover {
+  background: rgba(201, 164, 92, 0.32);
+}
+
+/* --- VISTA CITTÀ SPECIFICI --- */
+.civ-city-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.civ-hex-shield {
+  width: 52px;
+  height: 58px;
+  clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  font-size: 13px;
+  flex-shrink: 0;
+  border: 1px solid var(--gold);
+}
+
+.civ-city-hero-text {
+  flex: 1;
+}
+
+.civ-city-subtitle {
+  font-size: 11.5px;
+  color: var(--parchment-dim);
+}
+
+.civ-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.civ-spec-pill {
+  background: rgba(52, 98, 168, 0.45);
+  border: 1px solid #6b9fe8;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #e4effc;
+}
+
+.civ-reg-tag {
+  border: 1px solid var(--gold-muted);
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 10px;
+  color: var(--parchment-dim);
+}
+
+.civ-dual-kpi {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.civ-kpi-card {
+  background: var(--navy-card);
+  border: 1px solid var(--gold-subtle);
+  border-radius: 8px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kpi-eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--parchment-dim);
+}
+
+.civ-kpi-card strong {
+  font-size: 18px;
+}
+
+/* MEDAGLIE RANGO NAZIONALE */
+.civ-medals-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.civ-medal-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+}
+
+.civ-medal-item span {
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: var(--parchment-dim);
+}
+
+.civ-medal {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 12px;
+  color: #12161c;
+}
+
+.civ-medal.gold {
+  background: radial-gradient(circle at 35% 30%, #ffe694, #c7952c);
+  border: 1.5px solid #fff3c4;
+}
+
+.civ-medal.silver {
+  background: radial-gradient(circle at 35% 30%, #f0f4f8, #9aa5b4);
+  border: 1.5px solid #ffffff;
+}
+
+.civ-medal.bronze {
+  background: radial-gradient(circle at 35% 30%, #e4a978, #8f572e);
+  border: 1.5px solid #f2c9a6;
+}
+
+.civ-city-tabs {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--gold-subtle);
+}
+
+.civ-tab-btn {
+  padding: 6px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(201, 164, 92, 0.14);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--parchment-dim);
+  white-space: nowrap;
+  cursor: pointer;
+  text-align: center;
+}
+
+.civ-tab-btn.active {
+  background: rgba(201, 164, 92, 0.2);
+  border-color: var(--gold);
+  color: var(--parchment);
+}
+
+.civ-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.civ-tri-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.civ-mini-stat {
+  background: var(--navy-card);
+  border: 1px solid var(--gold-subtle);
+  border-radius: 7px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.civ-mini-stat strong {
+  font-size: 16px;
+}
+
+.civ-mini-stat span {
+  font-size: 9.5px;
+  letter-spacing: 0.05em;
+  color: var(--gold);
+}
+
+.civ-mini-stat small {
+  font-size: 10px;
+  color: var(--parchment-dim);
+}
+
+.civ-card-box {
+  background: var(--navy-card);
+  border: 1px solid var(--gold-subtle);
+  border-radius: 8px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.civ-box-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.civ-box-head strong {
+  font-family: var(--serif);
+  letter-spacing: 0.06em;
+}
+
+.civ-box-head span {
+  color: var(--parchment-dim);
+}
+
+.picto-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.picto-figures {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  line-height: 1;
+}
+
+.picto-person {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.14s ease, opacity 0.14s ease, filter 0.14s ease;
+}
+
+.picto-person.focused {
+  transform: scale(1.26) translateY(-1px);
+  filter: drop-shadow(0 0 5px currentColor);
+}
+
+.picto-person.dimmed {
+  opacity: 0.22;
+}
+
+.picto-stacked-line {
+  height: 5px;
+  border-radius: 999px;
+  display: flex;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.picto-stacked-line div {
+  transition: opacity 0.14s ease;
+}
+
+.picto-stacked-line div.dimmed {
+  opacity: 0.24;
+}
+
+.picto-caption {
+  font-size: 10.5px;
+  color: var(--parchment-dim);
+}
+
+.picto-active-readout {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: rgba(11, 18, 28, 0.92);
+  border: 1px solid var(--gold);
+  font-size: 11px;
+}
+
+.par-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.par-unpin {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: var(--parchment-dim);
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.picto-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 10.5px;
+}
+
+.picto-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--parchment-dim);
+  cursor: pointer;
+  font-size: 10.5px;
+  transition: all 0.14s ease;
+}
+
+.picto-leg-item:hover,
+.picto-leg-item.active {
+  background: rgba(201, 164, 92, 0.15);
+  border-color: var(--gold-muted);
+  color: var(--parchment);
+}
+
+.picto-leg-item.dimmed {
+  opacity: 0.36;
+}
+
+.picto-leg-item i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.picto-leg-item b {
+  color: var(--parchment);
+}
+
+.civ-dist-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.civ-link-btn {
+  background: none;
+  border: none;
+  color: var(--gold-bright);
+  font-size: 11px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.civ-rule-note,
+.civ-empty-box {
+  background: var(--navy-card);
+  border: 1px solid var(--gold-subtle);
+  border-radius: 7px;
+  padding: 10px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--parchment-dim);
+}
+
+.civ-empty-box strong {
+  display: block;
+  color: var(--parchment);
+  margin-bottom: 4px;
+}
+
+.civ-dist-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.civ-dist-card {
+  background: var(--navy-card);
+  border: 1px solid var(--gold-subtle);
+  border-left: 4px solid var(--gold);
+  border-radius: 7px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+.civ-dist-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.civ-dist-card p {
+  color: var(--parchment-dim);
+}
+
+.civ-dist-stats {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--parchment);
+  padding-top: 3px;
+}
+
+/* --- CONSIGLIERI A SINISTRA --- */
+.civ-left-advisor {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  bottom: 8px;
+  width: 368px;
+  background: var(--navy-panel);
+  border: 1.5px solid var(--gold);
+  border-radius: 9px;
+  display: flex;
+  flex-direction: column;
+  z-index: 32;
+  box-shadow: 10px 0 34px rgba(0, 0, 0, 0.72);
+}
+
+.civ-adv-iconbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--gold-subtle);
+}
+
+.ml-auto {
+  margin-left: auto;
+}
+
+.civ-adv-circle {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--navy-card);
+  border: 1px solid var(--gold-muted);
+  cursor: pointer;
+  font-size: 14px;
+  display: grid;
+  place-items: center;
+}
+
+.civ-adv-circle.active {
+  border-color: #60ceac;
+  box-shadow: 0 0 0 2px rgba(96, 206, 172, 0.3);
+  background: rgba(96, 206, 172, 0.18);
+}
+
+.civ-adv-hero {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--gold-subtle);
+}
+
+.civ-adv-medallion {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #2a4d44, #142628);
+  border: 2px solid var(--gold);
+  display: grid;
+  place-items: center;
+  font-size: 21px;
+  flex-shrink: 0;
+}
+
+.civ-adv-sub {
+  font-size: 11.5px;
+  color: var(--parchment-dim);
+  margin-top: 2px;
+}
+
+.civ-adv-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.civ-adv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.civ-seg-toggle {
+  display: inline-flex;
+  background: #0b121c;
+  border: 1px solid var(--gold-muted);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.civ-seg-toggle button {
+  padding: 4px 9px;
+  border: none;
+  background: transparent;
+  font-size: 11px;
+  color: var(--parchment-dim);
+  cursor: pointer;
+}
+
+.civ-seg-toggle button.active {
+  background: rgba(201, 164, 92, 0.28);
+  color: var(--parchment);
+  font-weight: 600;
+}
+
+.civ-scatter-card {
+  background: var(--navy-card);
+  border: 1px solid var(--gold-subtle);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.civ-scatter-card h4 {
+  font-family: var(--serif);
+  font-size: 13px;
+}
+
+.civ-scatter-card p {
+  font-size: 11px;
+  color: var(--parchment-dim);
+}
+
+.civ-scatter-svg {
+  width: 100%;
+  height: auto;
+  background: #0b131e;
+  border-radius: 6px;
+  border: 1px solid rgba(201, 164, 92, 0.16);
+}
+
+.civ-carto-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.civ-carto-filters input,
+.civ-carto-filters select {
+  background: #0b121c;
+  border: 1px solid var(--gold-muted);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  outline: none;
+}
+
+/* --- MODALI (ALMANACCO, RAPPORTI RESE, AIUTO) --- */
+.civ-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 10, 16, 0.76);
+  display: grid;
+  place-items: center;
+  z-index: 90;
+  padding: 20px;
+}
+
+.civ-almanac-modal {
+  width: min(820px, 95vw);
+  height: min(560px, 86vh);
+  background: var(--navy-panel);
+  border: 1.5px solid var(--gold);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+}
+
+.civ-yield-modal {
+  width: min(540px, 94vw);
+  max-height: 82vh;
+  background: var(--navy-panel);
+  border: 1.5px solid var(--gold);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+}
+
+.civ-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--gold-subtle);
+}
+
+.civ-almanac-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  overflow: hidden;
+}
+
+.civ-almanac-nav {
+  border-right: 1px solid var(--gold-subtle);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: rgba(10, 16, 25, 0.65);
+}
+
+.civ-almanac-nav button {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.civ-almanac-nav button.active {
+  background: rgba(201, 164, 92, 0.22);
+  border-color: var(--gold);
+  font-weight: 600;
+}
+
+.civ-almanac-article {
+  padding: 18px 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  line-height: 1.6;
+  font-size: 13.5px;
+}
+
+.civ-almanac-article h3 {
+  font-family: var(--serif);
+  font-size: 20px;
+  color: var(--gold-bright);
+}
+
+.civ-yield-modal-body {
+  padding: 14px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.civ-help-grid div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--gold-subtle);
+  font-size: 12.5px;
+}
+
+.civ-help-grid kbd {
+  background: #0b121c;
+  border: 1px solid var(--gold-muted);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
+  color: var(--gold-bright);
+}
+
+/* LOADING */
+.civ-loading-screen {
+  width: 100vw;
+  height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--ocean);
+}
+
+.civ-loading-box {
+  background: var(--navy-panel);
+  border: 1.5px solid var(--gold);
+  border-radius: 10px;
+  padding: 28px 36px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.civ-loading-box h1 {
+  font-family: var(--serif);
+  font-size: 22px;
+}
+
+.civ-loading-box p {
+  font-size: 13px;
+  color: var(--parchment-dim);
+}
+
+/* --- TOOLTIP UI CIVILIZATION (PORTAL) --- */
+.civ-tip-trigger {
+  display: block;
+}
+
+.civ-tip-trigger.inline {
+  display: inline-flex;
+  align-items: center;
+}
+
+.civ-ui-tooltip {
+  position: fixed;
+  width: 264px;
+  background: rgba(10, 17, 27, 0.98);
+  border: 1px solid var(--gold);
+  border-radius: 7px;
+  padding: 8px 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85);
+  z-index: 120;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.civ-ui-tooltip.above {
+  transform: translateY(-100%);
+}
+
+.cut-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--gold-subtle);
+  padding-bottom: 4px;
+}
+
+.cut-title {
+  font-family: var(--serif);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--gold-bright);
+  letter-spacing: 0.04em;
+}
+
+.cut-badge {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(201, 164, 92, 0.16);
+  border: 1px solid var(--gold-muted);
+  color: var(--parchment);
+  white-space: nowrap;
+}
+
+.cut-body {
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: var(--parchment);
+}
+
+/* --- STEMMA CIVICO COMUNALE E CITTADINO --- */
+.civ-stemma-wrap {
+  width: 66px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  cursor: help;
+}
+
+.civ-stemma-frame {
+  width: 64px;
+  height: 72px;
+  border-radius: 10px;
+  background: radial-gradient(
+    circle at 50% 35%,
+    rgba(255, 248, 224, 0.11),
+    rgba(10, 17, 28, 0.72)
+  );
+  border: 1px solid rgba(201, 164, 92, 0.42);
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 196, 0.14),
+    0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.civ-stemma-img {
+  max-width: 56px;
+  max-height: 64px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.65));
+}
+
+.civ-stemma-pop-pill {
+  margin-top: -8px;
+  z-index: 2;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #081018;
+  border: 1px solid rgba(255, 244, 210, 0.75);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.gf-fallback-shield {
+  width: 40px;
+  height: 46px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.75));
+}
+
+/* --- BREADCRUMB & EXTRA VISTA COMUNE --- */
+.civ-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--gold-subtle);
+  color: var(--parchment-dim);
+}
+
+.civ-breadcrumb button {
+  background: none;
+  border: none;
+  color: var(--gold);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0;
+}
+
+.civ-breadcrumb button:hover {
+  color: var(--gold-bright);
+  text-decoration: underline;
+}
+
+.bc-current {
+  color: var(--parchment);
+  font-weight: 600;
+}
+
+.civ-spec-pill.clickable {
+  cursor: pointer;
+}
+
+.civ-spec-pill.clickable:hover {
+  background: rgba(52, 98, 168, 0.75);
+  border-color: var(--cyan);
+}
+
+.cvp-gold-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--gold-bright);
+}
+
+.tt-frazione {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--gold-subtle);
+}
+
+.tt-frazione strong {
+  font-family: var(--serif);
+  font-size: 12.5px;
+  color: var(--gold-bright);
+}
+
+.tt-frazione span {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--gold-muted);
+  color: var(--parchment-dim);
+}
+
+.civ-legend-card.below-reopen {
+  top: 52px;
+}
+
+/* --- VISTA PARCO NATURALE (INDIPENDENTE) --- */
+.cvp-emerald-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: #38d678;
+  box-shadow: 0 0 8px rgba(56, 214, 120, 0.7);
+}
+
+.cvp-aqua-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #4ce0ff;
+  box-shadow: 0 0 8px rgba(76, 224, 255, 0.78);
+}
+
+.tt-park {
+  margin-top: 4px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(24, 72, 46, 0.55);
+  border: 1px solid rgba(56, 214, 120, 0.45);
+  color: #b8f5cd;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.park-top-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(56, 214, 120, 0.25);
+}
+
+.park-return-btn {
+  background: rgba(24, 62, 42, 0.55);
+  border: 1px solid rgba(56, 214, 120, 0.5);
+  color: #9bf0bc;
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.park-return-btn:hover {
+  background: rgba(34, 88, 58, 0.8);
+  border-color: #72ffad;
+  color: #e6fff0;
+}
+
+.park-scope-badge {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 214, 120, 0.45);
+  color: #72ffad;
+  background: rgba(18, 48, 32, 0.65);
+}
+
+.park-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.park-emblem {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  flex-shrink: 0;
+  border: 1.5px solid #38d678;
+  background: linear-gradient(145deg, #163d28, #0d2217);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+}
+
+.park-emblem.nat {
+  border-color: #f2c94c;
+  background: linear-gradient(145deg, #214e30, #132d1c);
+}
+
+.park-eyebrow {
+  color: #74e8a0;
+}
+
+.park-ente-line {
+  font-size: 10.5px;
+  color: var(--parchment-dim);
+  margin-top: 2px;
+}
+
+.park-desc-box {
+  background: rgba(18, 42, 30, 0.45);
+  border: 1px solid rgba(56, 214, 120, 0.25);
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.44;
+  color: var(--parchment);
+}
+
+.park-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+.park-kpi {
+  border-color: rgba(56, 214, 120, 0.28);
+}
+
+.park-biome-bar {
+  height: 11px;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.park-biome-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  font-size: 11px;
+  color: var(--parchment-dim);
+}
+
+.pbl-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pbl-item i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.pbl-item b {
+  color: var(--parchment);
+}
+
+.park-pills-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.park-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(111, 207, 151, 0.42);
+  background: rgba(20, 52, 34, 0.55);
+  color: #d6f7e2;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.park-pill.nat {
+  border-color: rgba(56, 214, 120, 0.72);
+  background: rgba(22, 70, 44, 0.7);
+}
+
+.park-pill:hover,
+.park-pill.active {
+  background: rgba(40, 118, 72, 0.78);
+  border-color: #72ffad;
+  color: #ffffff;
+}
+
+.park-pill small {
+  opacity: 0.75;
+  font-size: 10px;
+}
+
+.park-pill.inline-mini {
+  padding: 2px 7px;
+  font-size: 10.5px;
+}
+
+/* --- VISTA FIUME (SCHEDA IDROGRAFIA) --- */
+.river-return-btn {
+  background: rgba(16, 48, 76, 0.58);
+  border: 1px solid rgba(76, 224, 255, 0.48);
+  color: #9ae8ff;
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.river-return-btn:hover {
+  background: rgba(24, 72, 112, 0.84);
+  border-color: #7ee8ff;
+  color: #e8faff;
+}
+
+.river-scope-badge {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(76, 224, 255, 0.45);
+  color: #7ee8ff;
+  background: rgba(12, 40, 64, 0.68);
+}
+
+.river-emblem {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  flex-shrink: 0;
+  border: 1.5px solid #4ce0ff;
+  background: linear-gradient(145deg, #10385a, #081e33);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+}
+
+.river-eyebrow {
+  color: #72defc;
+}
+
+.river-desc-box {
+  background: rgba(14, 40, 64, 0.5);
+  border: 1px solid rgba(76, 224, 255, 0.28);
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.44;
+  color: var(--parchment);
+}
+
+.river-kpi {
+  border-color: rgba(76, 224, 255, 0.28);
+}
+
+.river-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(76, 224, 255, 0.4);
+  background: rgba(14, 46, 74, 0.55);
+  color: #d2f2ff;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.river-pill:hover,
+.river-pill.active {
+  background: rgba(24, 92, 138, 0.82);
+  border-color: #7ee8ff;
+  color: #ffffff;
+}
+
+.river-pill small {
+  opacity: 0.78;
+  font-size: 10px;
+}
+
+.clickable-card:hover {
+  background: var(--navy-hover);
+}
+
+/* --- SCHEDE SINTETICHE E LINK WIKIPEDIA --- */
+.civ-wiki-card {
+  background: rgba(18, 28, 42, 0.78);
+  border: 1px solid rgba(201, 164, 92, 0.28);
+  border-left: 3px solid var(--gold);
+  border-radius: 7px;
+  padding: 9px 11px;
+  font-size: 11.8px;
+  line-height: 1.46;
+  color: #e4dac2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.civ-wiki-card p {
+  margin: 0;
+}
+
+.civ-wiki-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(201, 164, 92, 0.45);
+  background: rgba(201, 164, 92, 0.12);
+  color: #f4d68c;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.civ-wiki-link:hover {
+  background: rgba(201, 164, 92, 0.26);
+  border-color: #f4d68c;
+  color: #ffffff;
+}
+
+.civ-wiki-link.inline-mini {
+  padding: 2px 7px;
+  font-size: 10.5px;
+}
+
+.civ-wonder-item {
+  background: rgba(15, 24, 37, 0.86);
+  border: 1px solid rgba(201, 164, 92, 0.24);
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.civ-wonder-item:hover {
+  border-color: rgba(201, 164, 92, 0.56);
+  background: rgba(21, 33, 50, 0.92);
+}
+
+.civ-wonder-fly {
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+
+.civ-wonder-fly strong {
+  color: #f5e6bf;
+  font-size: 12.5px;
+}
+
+.civ-wonder-desc {
+  margin: 0;
+  font-size: 11.4px;
+  line-height: 1.42;
+  color: #cdc3ac;
+}
+
+.civ-wonder-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.civ-wonder-foot button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #8eb4d8;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.civ-wonder-foot button:hover {
+  color: #cce7ff;
+  text-decoration: underline;
+}
+
+/* --- LEGENDA TERRENO COMPATTO --- */
+.civ-terrain-legend-wrap {
+  position: absolute;
+  top: 52px;
+  right: 12px;
+  z-index: 22;
+  transition: right 0.2s;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.civ-terrain-legend-wrap.shifted-left {
+  right: 396px;
+}
+
+.civ-terrain-legend-btn {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--gold-muted);
+  background: rgba(13, 21, 33, 0.9);
+  color: var(--parchment);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.civ-terrain-legend-btn:hover,
+.civ-terrain-legend-btn.active {
+  border-color: var(--gold);
+  color: #fff;
+}
+
+.civ-terrain-legend-card {
+  width: 268px;
+  background: var(--navy-panel);
+  border: 1px solid var(--gold-muted);
+  border-radius: 8px;
+  padding: 10px 12px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.tl-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--gold-subtle);
+  padding-bottom: 5px;
+}
+
+.tl-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tl-title {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.tl-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px 8px;
+}
+
+.tl-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--parchment-dim);
+}
+
+.tl-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  flex-shrink: 0;
+}
+
+.tl-line {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+/* --- RESPONSIVE TABLET & MOBILE --- */
+@media (max-width: 1024px) {
+  .civ-right-sidebar {
+    width: 330px;
+  }
+  .civ-zoom-btns.shifted-left,
+  .civ-reopen-sb-btn,
+  .civ-legend-card.shifted-left,
+  .civ-terrain-legend-wrap.shifted-left {
+    right: 338px;
+  }
+  .civ-bottom-dock.shifted-left {
+    transform: translateX(calc(-50% - 165px));
+  }
+}
+
+@media (max-width: 720px) {
+  .civ-topbar {
+    height: auto;
+    min-height: 44px;
+    padding: 4px 8px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .civ-top-yield:nth-of-type(n + 3) {
+    display: none;
+  }
+  .civ-search-wrap {
+    width: 155px;
+  }
+  .civ-right-sidebar {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    max-height: 55vh;
+    border-left: none;
+    border-top: 1.5px solid var(--gold);
+    border-radius: 14px 14px 0 0;
+    z-index: 45;
+  }
+  .civ-minimap-frame {
+    display: none;
+  }
+  .civ-cityview-plaque {
+    max-width: calc(100vw - 24px);
+    padding: 7px 9px;
+    font-size: 10.5px;
+  }
+  .civ-zoom-btns,
+  .civ-zoom-btns.shifted-left {
+    right: 10px;
+    bottom: 64px;
+  }
+  .civ-terrain-legend-wrap,
+  .civ-terrain-legend-wrap.shifted-left,
+  .civ-legend-card,
+  .civ-legend-card.shifted-left {
+    right: 10px;
+  }
+  .civ-bottom-dock,
+  .civ-bottom-dock.shifted-left {
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 14px);
+    overflow-x: auto;
+    bottom: 8px;
+  }
+  .civ-left-advisor {
+    left: 6px;
+    right: 6px;
+    width: auto;
+    max-height: 70vh;
+  }
+  .civ-almanac-body {
+    grid-template-columns: 1fr;
+  }
+  .civ-almanac-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--gold-subtle);
+  }
+}

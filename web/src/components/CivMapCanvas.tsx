@@ -1,0 +1,2654 @@
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  BIOME_COLORS,
+  BIOME_NAMES,
+  type EmiliaCivData,
+  HEX_IDX,
+  LENSES,
+  type LensId,
+  type MapLayerFlags,
+  PLACE_KIND_LABELS,
+  RELIEF_NAMES,
+  type RawHexTuple,
+  type RiverPolyline,
+  type RoadPolyline,
+  type SllCity,
+  type WonderItem,
+  fmtCompact,
+  sampleRamp,
+} from "../civTypes";
+import { getRiverProfile } from "../data/riversCatalog";
+import { getWonderInfo } from "../data/wikiCatalog";
+import {
+  EDGE_NEIGHBOR_EVEN,
+  EDGE_NEIGHBOR_ODD,
+  HALF_SQRT3,
+  HEX_VERTS,
+  type RiverLabelRect,
+  SQRT3,
+  computeStaticEdges,
+  hash2d,
+  hexToBoard,
+  hitTestRiverLabel,
+  hitTestRiverPolyline,
+} from "../map/mapGeometry";
+import { computeUrbanTopology } from "../map/urbanTopology";
+import { createCivArtAtlas } from "./civSprites";
+
+export { hexToBoard };
+
+export interface CameraState {
+  gx: number; // coordinata tavola centro visuale
+  gy: number;
+  scale: number; // pixel per raggio esagono R
+}
+
+export interface CivMapHandle {
+  flyTo: (gx: number, gy: number, targetScale?: number) => void;
+  zoomBy: (factor: number) => void;
+  resetCamera: () => void;
+  exportPng: () => void;
+}
+
+interface CivMapCanvasProps {
+  data: EmiliaCivData;
+  lensId: LensId;
+  rangeFilter: [number, number] | null; // [minVal, maxVal] dalla legenda istogramma
+  layers: MapLayerFlags;
+  selectedSllIdx: number | null;
+  cityView: boolean;
+  selectedComuneIdx: number | null;
+  selectedParkIdx: number | null;
+  selectedRiverName: string | null;
+  selectedHexKey: string | null;
+  camera: CameraState;
+  onCameraChange: (cam: CameraState) => void;
+  onSelectSll: (sllIdx: number, enterCityView: boolean) => void;
+  onSelectPark: (parkIdx: number) => void;
+  onSelectRiver: (riverName: string) => void;
+  onSelectHex: (hex: RawHexTuple | null) => void;
+}
+
+function tierColor(pop: number): string {
+  if (pop >= 500_000) return "#36b5d8"; // Metropoli ciano (Bologna)
+  if (pop >= 250_000) return "#55b867"; // Grandi città verdi (Parma, Modena, Reggio, Ferrara)
+  if (pop >= 120_000) return "#d98a3c"; // Città medie ambra (Piacenza, Rimini, Ravenna, Forlì, Cesena...)
+  if (pop >= 50_000) return "#9d72d4";  // Centri distrettuali viola
+  return "#8b7c62";                     // Piccoli sistemi locali bronzo
+}
+
+function specShortGlyph(specTitle: string): string {
+  if (specTitle.includes("Metropoli")) return "🏛";
+  if (specTitle.includes("macchine") || specTitle.includes("motori")) return "⚙";
+  if (specTitle.includes("ceramica")) return "🏺";
+  if (specTitle.includes("cibo")) return "🌾";
+  if (specTitle.includes("turistica")) return "☀";
+  if (specTitle.includes("portuale")) return "⚓";
+  if (specTitle.includes("scarpa") || specTitle.includes("moda")) return "🧵";
+  if (specTitle.includes("mobile")) return "🪑";
+  if (specTitle.includes("chimica")) return "⚗";
+  if (specTitle.includes("servizi")) return "⚖";
+  return "★";
+}
+
+interface BannerRect {
+  sllIdx: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface ParkBadgeRect {
+  parkIdx: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
+  function CivMapCanvas(
+    {
+      data,
+      lensId,
+      rangeFilter,
+      layers,
+      selectedSllIdx,
+      cityView,
+      selectedComuneIdx,
+      selectedParkIdx,
+      selectedRiverName,
+      selectedHexKey,
+      camera,
+      onCameraChange,
+      onSelectSll,
+      onSelectPark,
+      onSelectRiver,
+      onSelectHex,
+    },
+    ref
+  ) {
+    const wrapRef = useRef<HTMLDivElement>(null);
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const hoverCanvasRef = useRef<HTMLCanvasElement>(null);
+    const miniRef = useRef<HTMLCanvasElement>(null);
+    const bannerRectsRef = useRef<BannerRect[]>([]);
+    const parkRectsRef = useRef<ParkBadgeRect[]>([]);
+    const riverLabelRectsRef = useRef<RiverLabelRect[]>([]);
+    const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+    const pinchRef = useRef<{
+      startDist: number;
+      startScale: number;
+      anchorGx: number;
+      anchorGy: number;
+    } | null>(null);
+    const patternsRef = useRef<{
+      ctx: CanvasRenderingContext2D;
+      farmland: CanvasPattern | null;
+      meadow: CanvasPattern | null;
+      mottle: CanvasPattern | null;
+      sea: CanvasPattern | null;
+    } | null>(null);
+
+    const artAtlas = useMemo(() => createCivArtAtlas(), []);
+
+    const sllHqMap = useMemo(() => {
+      const m = new Map<string, SllCity>();
+      for (const s of data.slls) {
+        if (!s.isERLead) continue;
+        m.set(`${s.hqCol},${s.hqRow}`, s);
+      }
+      return m;
+    }, [data.slls]);
+
+    // Topologia agglomerati urbani alla Carcassonne: bordi esterni fusi con la campagna circostante, terreno sabbioso continuo e casette "carine" Y-sorted
+    const urbanTopology = useMemo(
+      () => computeUrbanTopology(data.hexes, sllHqMap),
+      [data.hexes, sllHqMap]
+    );
+
+    // Gerarchia stradale + punti ancora per scudetti autostradali italiani
+    const roadGroups = useMemo(() => {
+      const motorways: RoadPolyline[] = [];
+      const primaries: RoadPolyline[] = [];
+      const secondaries: RoadPolyline[] = [];
+      const motorwayAnchors: { label: string; gx: number; gy: number }[] = [];
+
+      const sllCenters = data.slls
+        .filter((s) => s.isERLead)
+        .map((s) => hexToBoard(s.hqCol, s.hqRow));
+
+      for (const r of data.overlays.roads) {
+        if (r.c === "m") {
+          motorways.push(r);
+          if (r.l && r.p.length >= 2) {
+            // Lunghezza cumulativa per campionare 1-2 punti interni puliti lontani dalle etichette città
+            const cum: number[] = [0];
+            for (let i = 1; i < r.p.length; i++) {
+              cum.push(
+                cum[i - 1] +
+                  Math.hypot(r.p[i][0] - r.p[i - 1][0], r.p[i][1] - r.p[i - 1][1])
+              );
+            }
+            const totalLen = cum[cum.length - 1];
+            const fracs = totalLen >= 22 ? [0.28, 0.68] : totalLen >= 5 ? [0.52] : [];
+            for (const f of fracs) {
+              const target = totalLen * f;
+              let idx = 1;
+              while (idx < cum.length - 1 && cum[idx] < target) idx++;
+              const segLen = Math.max(1e-6, cum[idx] - cum[idx - 1]);
+              const t = Math.max(0, Math.min(1, (target - cum[idx - 1]) / segLen));
+              const gx = r.p[idx - 1][0] + (r.p[idx][0] - r.p[idx - 1][0]) * t;
+              const gy = r.p[idx - 1][1] + (r.p[idx][1] - r.p[idx - 1][1]) * t;
+              if (gx < 4 || gy < 4 || gx > data.grid.cols * 1.5 - 2) continue;
+              const nearCity = sllCenters.some(
+                ([cx, cy]) => Math.hypot(gx - cx, gy - cy) < 2.4
+              );
+              if (!nearCity) {
+                motorwayAnchors.push({ label: r.l, gx, gy });
+              }
+            }
+          }
+        } else if (r.c === "p") {
+          primaries.push(r);
+        } else {
+          secondaries.push(r);
+        }
+      }
+
+      return {
+        motorways,
+        primaries,
+        secondaries,
+        motorwayAnchors,
+        flares: data.overlays.roadFlares ?? [],
+      };
+    }, [data.overlays.roads, data.overlays.roadFlares, data.slls, data.grid.cols]);
+
+    // Idrografia gerarchica + punti ancora per etichette fiumi orientate lungo la corrente
+    const riverGroups = useMemo(() => {
+      const rank1: RiverPolyline[] = [];
+      const rank2: RiverPolyline[] = [];
+      const rank3: RiverPolyline[] = [];
+      const longestByName = new Map<string, { poly: RiverPolyline; len: number }>();
+      const CONTEXT_ONLY = new Set(["Adige", "Mincio", "Ticino", "Tevere"]);
+
+      for (const rv of data.overlays.rivers) {
+        if (rv.r === 1) rank1.push(rv);
+        else if (rv.r === 2) rank2.push(rv);
+        else rank3.push(rv);
+
+        if (CONTEXT_ONLY.has(rv.n) || rv.p.length < 2) continue;
+        let segSum = 0;
+        for (let i = 1; i < rv.p.length; i++) {
+          segSum += Math.hypot(rv.p[i][0] - rv.p[i - 1][0], rv.p[i][1] - rv.p[i - 1][1]);
+        }
+        const cur = longestByName.get(rv.n);
+        if (!cur || segSum > cur.len) {
+          longestByName.set(rv.n, { poly: rv, len: segSum });
+        }
+      }
+
+      const riverAnchors: {
+        name: string;
+        rank: 1 | 2 | 3;
+        gx: number;
+        gy: number;
+        angle: number;
+      }[] = [];
+
+      for (const [name, { poly, len }] of longestByName) {
+        const pts = poly.p;
+        const cum: number[] = [0];
+        for (let i = 1; i < pts.length; i++) {
+          cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+        }
+        const fracs =
+          poly.r === 1 && len >= 70
+            ? [0.22, 0.56, 0.82]
+            : len >= 34
+            ? [0.30, 0.72]
+            : [0.52];
+
+        for (const f of fracs) {
+          const target = len * f;
+          let idx = 1;
+          while (idx < cum.length - 1 && cum[idx] < target) idx++;
+          const segLen = Math.max(1e-6, cum[idx] - cum[idx - 1]);
+          const t = Math.max(0, Math.min(1, (target - cum[idx - 1]) / segLen));
+          const gx = pts[idx - 1][0] + (pts[idx][0] - pts[idx - 1][0]) * t;
+          const gy = pts[idx - 1][1] + (pts[idx][1] - pts[idx - 1][1]) * t;
+          if (gx < 5 || gx > data.grid.cols * 1.5 - 3 || gy < 3 || gy > data.grid.rows * SQRT3 - 3) {
+            continue;
+          }
+          const i0 = Math.max(0, idx - 2);
+          const i1 = Math.min(pts.length - 1, idx + 1);
+          let ang = Math.atan2(pts[i1][1] - pts[i0][1], pts[i1][0] - pts[i0][0]);
+          if (ang > Math.PI * 0.5) ang -= Math.PI;
+          else if (ang < -Math.PI * 0.5) ang += Math.PI;
+          riverAnchors.push({ name, rank: poly.r, gx, gy, angle: ang });
+        }
+      }
+
+      riverAnchors.sort((a, b) => a.rank - b.rank);
+      return { rank1, rank2, rank3, riverAnchors };
+    }, [data.overlays.rivers, data.grid.cols, data.grid.rows]);
+
+    const [size, setSize] = useState<{ w: number; h: number }>({
+      w: window.innerWidth,
+      h: window.innerHeight - 44,
+    });
+    const [hoverState, setHoverState] = useState<{
+      sx: number;
+      sy: number;
+      hex: RawHexTuple | null;
+      hoverSllIdx: number | null;
+      hoverParkIdx: number | null;
+      hoverRiverName: string | null;
+      hoverWonder: WonderItem | null;
+      hoverResource: string | null;
+    } | null>(null);
+
+    const animRef = useRef<number | null>(null);
+    const dragRef = useRef<{
+      active: boolean;
+      moved: boolean;
+      startX: number;
+      startY: number;
+      startCam: CameraState;
+    }>({
+      active: false,
+      moved: false,
+      startX: 0,
+      startY: 0,
+      startCam: camera,
+    });
+
+    const boardMaxX = (data.grid.cols - 1) * 1.5;
+    const boardMaxY = (data.grid.rows - 1) * SQRT3 + HALF_SQRT3;
+
+    // Lookup veloce (col, row) -> RawHexTuple
+    const hexGrid = useMemo(() => {
+      const cols = data.grid.cols;
+      const rows = data.grid.rows;
+      const arr: (RawHexTuple | null)[] = new Array(cols * rows).fill(null);
+      for (const h of data.hexes) {
+        arr[h[1] * cols + h[0]] = h;
+      }
+      return arr;
+    }, [data]);
+
+    const getHexAt = useCallback(
+      (c: number, r: number): RawHexTuple | null => {
+        if (c < 0 || c >= data.grid.cols || r < 0 || r >= data.grid.rows) {
+          return null;
+        }
+        return hexGrid[r * data.grid.cols + c];
+      },
+      [data.grid.cols, data.grid.rows, hexGrid]
+    );
+
+    const activeLens = useMemo(
+      () => LENSES.find((l) => l.id === lensId) ?? LENSES[0],
+      [lensId]
+    );
+
+    // Pre-calcola segmenti di bordo costiero e confine regionale/provinciale/comunale per un disegno nitido e istantaneo
+    const staticEdges = useMemo(
+      () => computeStaticEdges(data.hexes, getHexAt),
+      [data.hexes, getHexAt]
+    );
+
+    // Segmenti del perimetro ciano per il SLL attivo (Vista Città) o Comune selezionato
+    const selectionEdges = useMemo(() => {
+      const sllSegs: [number, number, number, number][] = [];
+      const comSegs: [number, number, number, number][] = [];
+
+      if (selectedSllIdx === null && selectedComuneIdx === null) {
+        return { sllSegs, comSegs };
+      }
+
+      for (const h of data.hexes) {
+        if (h[2] !== 4) continue;
+        const c = h[0];
+        const r = h[1];
+        const matchSll = selectedSllIdx !== null && h[8] === selectedSllIdx;
+        const matchCom = selectedComuneIdx !== null && h[7] === selectedComuneIdx;
+        if (!matchSll && !matchCom) continue;
+
+        const [gx, gy] = hexToBoard(c, r);
+        const nbOffs = c % 2 === 0 ? EDGE_NEIGHBOR_EVEN : EDGE_NEIGHBOR_ODD;
+        for (let e = 0; e < 6; e++) {
+          const [dc, dr] = nbOffs[e];
+          const nb = getHexAt(c + dc, r + dr);
+          const v0 = HEX_VERTS[e];
+          const v1 = HEX_VERTS[(e + 1) % 6];
+          if (matchSll && (!nb || nb[2] !== 4 || nb[8] !== selectedSllIdx)) {
+            sllSegs.push([gx + v0[0], gy + v0[1], gx + v1[0], gy + v1[1]]);
+          }
+          if (matchCom && (!nb || nb[2] !== 4 || nb[7] !== selectedComuneIdx)) {
+            comSegs.push([gx + v0[0], gy + v0[1], gx + v1[0], gy + v1[1]]);
+          }
+        }
+      }
+      return { sllSegs, comSegs };
+    }, [data.hexes, selectedSllIdx, selectedComuneIdx, getHexAt]);
+
+    // Pre-calcola i perimetri esagonali (Opzione A) dei 17 Parchi Naturali
+    const parkEdges = useMemo(() => {
+      const parks = data.parks ?? [];
+      return parks.map((park) => {
+        const keySet = new Set(park.hexes.map(([c, r]) => `${c},${r}`));
+        const segs: [number, number, number, number][] = [];
+        for (const [c, r] of park.hexes) {
+          const [gx, gy] = hexToBoard(c, r);
+          const nbOffs = c % 2 === 0 ? EDGE_NEIGHBOR_EVEN : EDGE_NEIGHBOR_ODD;
+          for (let e = 0; e < 6; e++) {
+            const [dc, dr] = nbOffs[e];
+            if (!keySet.has(`${c + dc},${r + dr}`)) {
+              const v0 = HEX_VERTS[e];
+              const v1 = HEX_VERTS[(e + 1) % 6];
+              segs.push([gx + v0[0], gy + v0[1], gx + v1[0], gy + v1[1]]);
+            }
+          }
+        }
+        return { park, segs };
+      });
+    }, [data.parks]);
+
+    // Resize observer
+    useEffect(() => {
+      const el = wrapRef.current;
+      if (!el) return;
+      const obs = new ResizeObserver((entries) => {
+        const cr = entries[0]?.contentRect;
+        if (cr && cr.width > 0 && cr.height > 0) {
+          setSize({ w: cr.width, h: cr.height });
+        }
+      });
+      obs.observe(el);
+      return () => obs.disconnect();
+    }, []);
+
+    const clampCamera = useCallback(
+      (cam: CameraState): CameraState => {
+        const s = Math.max(4.8, Math.min(48, cam.scale));
+        const gx = Math.max(4, Math.min(boardMaxX - 4, cam.gx));
+        const gy = Math.max(4, Math.min(boardMaxY - 4, cam.gy));
+        return { gx, gy, scale: s };
+      },
+      [boardMaxX, boardMaxY]
+    );
+
+    const animateCameraTo = useCallback(
+      (target: CameraState) => {
+        if (animRef.current) cancelAnimationFrame(animRef.current);
+        const start = { ...camera };
+        const end = clampCamera(target);
+        const t0 = performance.now();
+        const dur = 420;
+
+        const step = (now: number) => {
+          const u = Math.min(1, (now - t0) / dur);
+          const ease = 1 - Math.pow(1 - u, 3);
+          onCameraChange({
+            gx: start.gx + (end.gx - start.gx) * ease,
+            gy: start.gy + (end.gy - start.gy) * ease,
+            scale: start.scale + (end.scale - start.scale) * ease,
+          });
+          if (u < 1) {
+            animRef.current = requestAnimationFrame(step);
+          } else {
+            animRef.current = null;
+          }
+        };
+        animRef.current = requestAnimationFrame(step);
+      },
+      [camera, clampCamera, onCameraChange]
+    );
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        flyTo: (gx, gy, targetScale) => {
+          animateCameraTo({
+            gx,
+            gy,
+            scale: targetScale ?? Math.max(camera.scale, 16),
+          });
+        },
+        zoomBy: (factor) => {
+          animateCameraTo({
+            ...camera,
+            scale: camera.scale * factor,
+          });
+        },
+        resetCamera: () => {
+          const sbW = 388;
+          const availW = Math.max(420, size.w - sbW - 36);
+          const fitScale = Math.min(
+            availW / (boardMaxX * 0.86),
+            (size.h * 0.84) / (boardMaxY * 0.86)
+          );
+          const sc = Math.max(4.9, Math.min(9.5, fitScale));
+          animateCameraTo({
+            gx: boardMaxX * 0.51 + (sbW * 0.5) / sc,
+            gy: boardMaxY * 0.5,
+            scale: sc,
+          });
+        },
+        exportPng: () => {
+          const srcCanvas = canvasRef.current;
+          if (!srcCanvas) return;
+          const out = document.createElement("canvas");
+          out.width = 1600;
+          out.height = 900;
+          const octx = out.getContext("2d");
+          if (!octx) return;
+          octx.fillStyle = "#131e2a";
+          octx.fillRect(0, 0, 1600, 900);
+          octx.drawImage(srcCanvas, 0, 0, 1600, 900);
+          // Cartiglio oro in basso a sinistra
+          octx.fillStyle = "rgba(14, 22, 34, 0.9)";
+          octx.strokeStyle = "#c9a45c";
+          octx.lineWidth = 1.5;
+          octx.fillRect(24, 832, 540, 44);
+          octx.strokeRect(24, 832, 540, 44);
+          octx.fillStyle = "#e8dcc0";
+          octx.font = "600 16px Cinzel, serif";
+          octx.fillText(
+            `EMILIACIV · ${activeLens.name.toUpperCase()}`,
+            40,
+            860
+          );
+          const link = document.createElement("a");
+          link.download = `emiliaciv_${lensId}.png`;
+          link.href = out.toDataURL("image/png");
+          link.click();
+        },
+      }),
+      [
+        animateCameraTo,
+        boardMaxX,
+        boardMaxY,
+        camera,
+        lensId,
+        activeLens.name,
+        size.h,
+        size.w,
+      ]
+    );
+
+    // Coordinate schermo <-> tavola
+    const boardToScreen = useCallback(
+      (gx: number, gy: number): [number, number] => [
+        size.w * 0.5 + (gx - camera.gx) * camera.scale,
+        size.h * 0.5 + (gy - camera.gy) * camera.scale,
+      ],
+      [camera.gx, camera.gy, camera.scale, size.h, size.w]
+    );
+
+    const screenToBoard = useCallback(
+      (sx: number, sy: number): [number, number] => [
+        camera.gx + (sx - size.w * 0.5) / camera.scale,
+        camera.gy + (sy - size.h * 0.5) / camera.scale,
+      ],
+      [camera.gx, camera.gy, camera.scale, size.h, size.w]
+    );
+
+    const pickHexAtBoard = useCallback(
+      (gx: number, gy: number): RawHexTuple | null => {
+        const approxCol = Math.round(gx / 1.5);
+        let best: RawHexTuple | null = null;
+        let bestDist = 1.15;
+        for (let dc = -1; dc <= 1; dc++) {
+          const c = approxCol + dc;
+          if (c < 0 || c >= data.grid.cols) continue;
+          const shift = c % 2 === 1 ? HALF_SQRT3 : 0;
+          const approxRow = Math.round((gy - shift) / SQRT3);
+          for (let dr = -1; dr <= 1; dr++) {
+            const r = approxRow + dr;
+            const h = getHexAt(c, r);
+            if (!h) continue;
+            const [hx, hy] = hexToBoard(c, r);
+            const d = Math.hypot(gx - hx, gy - hy);
+            if (d < bestDist) {
+              bestDist = d;
+              best = h;
+            }
+          }
+        }
+        return best;
+      },
+      [data.grid.cols, getHexAt]
+    );
+
+    // Scorciatoie tastiera (WASD / Frecce / + / -)
+    useEffect(() => {
+      const onKey = (e: KeyboardEvent) => {
+        if (
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLTextAreaElement
+        ) {
+          return;
+        }
+        const panStep = 65 / camera.scale;
+        if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
+          onCameraChange(clampCamera({ ...camera, gx: camera.gx - panStep }));
+        } else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+          onCameraChange(clampCamera({ ...camera, gx: camera.gx + panStep }));
+        } else if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") {
+          onCameraChange(clampCamera({ ...camera, gy: camera.gy - panStep }));
+        } else if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") {
+          onCameraChange(clampCamera({ ...camera, gy: camera.gy + panStep }));
+        } else if (e.key === "+" || e.key === "=") {
+          animateCameraTo({ ...camera, scale: camera.scale * 1.25 });
+        } else if (e.key === "-" || e.key === "_") {
+          animateCameraTo({ ...camera, scale: camera.scale / 1.25 });
+        }
+      };
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    }, [animateCameraTo, camera, clampCamera, onCameraChange]);
+
+    // DISEGNO PRINCIPALE 2D CANVAS
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(size.w * dpr);
+      canvas.height = Math.round(size.h * dpr);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // 1. Sfondo mare profondo e pattern world-space sincronizzati con la camera
+      ctx.fillStyle = "#1e4a72";
+      ctx.fillRect(0, 0, size.w, size.h);
+
+      const R = camera.scale;
+      const [minGx, minGy] = screenToBoard(-R * 2, -R * 2);
+      const [maxGx, maxGy] = screenToBoard(size.w + R * 2, size.h + R * 2);
+
+      const cStart = Math.max(0, Math.floor(minGx / 1.5) - 1);
+      const cEnd = Math.min(data.grid.cols - 1, Math.ceil(maxGx / 1.5) + 1);
+      const rStart = Math.max(0, Math.floor(minGy / SQRT3) - 1);
+      const rEnd = Math.min(data.grid.rows - 1, Math.ceil(maxGy / SQRT3) + 1);
+
+      const lStats = data.lensStats[lensId];
+      const isTerrain = lensId === "terrain";
+
+      if (!patternsRef.current || patternsRef.current.ctx !== ctx) {
+        patternsRef.current = {
+          ctx,
+          farmland: ctx.createPattern(artAtlas.farmlandCanvas, "repeat"),
+          meadow: ctx.createPattern(artAtlas.meadowCanvas, "repeat"),
+          mottle: ctx.createPattern(artAtlas.mottleCanvas, "repeat"),
+          sea: ctx.createPattern(artAtlas.seaCanvas, "repeat"),
+        };
+      }
+      const {
+        farmland: farmlandPat,
+        meadow: meadowPat,
+        mottle: mottlePat,
+        sea: seaPat,
+      } = patternsRef.current;
+
+      const patOriginX = size.w * 0.5 - camera.gx * R;
+      const patOriginY = size.h * 0.5 - camera.gy * R;
+      if (farmlandPat?.setTransform) {
+        farmlandPat.setTransform(
+          new DOMMatrix()
+            .translate(patOriginX, patOriginY)
+            .scale(R / 22)
+            .rotate(-18)
+        );
+      }
+      if (meadowPat?.setTransform) {
+        meadowPat.setTransform(
+          new DOMMatrix()
+            .translate(patOriginX, patOriginY)
+            .scale(R / 20)
+            .rotate(-8)
+        );
+      }
+      if (mottlePat?.setTransform) {
+        mottlePat.setTransform(
+          new DOMMatrix().translate(patOriginX, patOriginY).scale(R / 16)
+        );
+      }
+      if (seaPat?.setTransform) {
+        seaPat.setTransform(
+          new DOMMatrix().translate(patOriginX, patOriginY).scale(R / 18)
+        );
+      }
+
+      const traceHex = (sx: number, sy: number, rad: number) => {
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const vx = sx + HEX_VERTS[i][0] * rad;
+          const vy = sy + HEX_VERTS[i][1] * rad;
+          if (i === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+      };
+
+      // Cache stato filtrato per la seconda passata sprite Y-sorted
+      const dimmedSet = !isTerrain && rangeFilter ? new Set<number>() : null;
+
+      // 2. Passata riempimento esagoni (mare, patchwork coltivi, biomi pittorici, hillshade, griglia)
+      for (let r = rStart; r <= rEnd; r++) {
+        for (let c = cStart; c <= cEnd; c++) {
+          const h = getHexAt(c, r);
+          if (!h) continue;
+          const kind = h[2];
+          const biome = h[3];
+          const shade = h[6];
+          const [gx, gy] = hexToBoard(c, r);
+          const [sx, sy] = boardToScreen(gx, gy);
+
+          // Mare aperto / Costa con onde leggere
+          if (kind < 3) {
+            traceHex(sx, sy, R + 0.4);
+            ctx.fillStyle = kind === 1 ? "#316e9c" : "#1e4a72";
+            ctx.fill();
+            if (seaPat && R >= 5.5) {
+              ctx.fillStyle = seaPat;
+              ctx.fill();
+            }
+            if (R >= 8) {
+              ctx.strokeStyle = "rgba(255, 255, 255, 0.055)";
+              ctx.lineWidth = 0.6;
+              ctx.stroke();
+            }
+            continue;
+          }
+
+          const inER = kind === 4;
+          const rnd = hash2d(c, r);
+
+          traceHex(sx, sy, R + 0.42);
+
+          if (!inER) {
+            // Contesto oltre confine: verde-oliva desaturato sotto nebbia morbida
+            const bc = BIOME_COLORS[biome] ?? [90, 100, 80];
+            const lum = bc[0] * 0.3 + bc[1] * 0.5 + bc[2] * 0.2;
+            const rCol = Math.round((bc[0] * 0.32 + lum * 0.68) * 0.46 + shade * 8);
+            const gCol = Math.round((bc[1] * 0.32 + lum * 0.68) * 0.5 + shade * 8);
+            const bCol = Math.round((bc[2] * 0.32 + lum * 0.68) * 0.52 + shade * 6);
+            ctx.fillStyle = `rgb(${Math.max(18, rCol)},${Math.max(22, gCol)},${Math.max(22, bCol)})`;
+            ctx.fill();
+            if (mottlePat && R >= 6) {
+              ctx.save();
+              ctx.globalAlpha = 0.14;
+              ctx.fillStyle = mottlePat;
+              ctx.fill();
+              ctx.restore();
+            }
+          } else if (isTerrain) {
+            const uNode = urbanTopology.byKey.get(`${c},${r}`);
+            const effectiveBiome = uNode ? uNode.surroundBiome : biome;
+            if (effectiveBiome === 6 && farmlandPat && R >= 5.2) {
+              ctx.fillStyle = farmlandPat;
+              ctx.fill();
+              // Leggera velatura hillshade NO/SE sui campi
+              if (Math.abs(shade) > 0.04) {
+                ctx.fillStyle =
+                  shade > 0
+                    ? `rgba(255, 250, 220, ${Math.min(0.2, shade * 0.16).toFixed(3)})`
+                    : `rgba(18, 26, 18, ${Math.min(0.24, -shade * 0.22).toFixed(3)})`;
+                ctx.fill();
+              }
+            } else if ((effectiveBiome === 5 || effectiveBiome === 4) && meadowPat && R >= 5.2) {
+              ctx.fillStyle = meadowPat;
+              ctx.fill();
+              if (effectiveBiome === 4) {
+                ctx.fillStyle = "rgba(104, 118, 60, 0.22)";
+                ctx.fill();
+              }
+              if (Math.abs(shade) > 0.04) {
+                ctx.fillStyle =
+                  shade > 0
+                    ? `rgba(255, 250, 220, ${Math.min(0.18, shade * 0.15).toFixed(3)})`
+                    : `rgba(18, 26, 18, ${Math.min(0.24, -shade * 0.22).toFixed(3)})`;
+                ctx.fill();
+              }
+            } else {
+              const base = BIOME_COLORS[effectiveBiome] ?? [120, 140, 80];
+              const jitter = (rnd - 0.5) * 14;
+              const hillMod = shade * 26;
+              const rCol = Math.max(16, Math.min(248, Math.round(base[0] + jitter + hillMod)));
+              const gCol = Math.max(20, Math.min(248, Math.round(base[1] + jitter * 0.85 + hillMod)));
+              const bCol = Math.max(16, Math.min(248, Math.round(base[2] - jitter * 0.25 + hillMod * 0.72)));
+              ctx.fillStyle = `rgb(${rCol},${gCol},${bCol})`;
+              ctx.fill();
+              if (mottlePat && R >= 6) {
+                ctx.save();
+                ctx.globalAlpha = 0.24;
+                ctx.fillStyle = mottlePat;
+                ctx.fill();
+                ctx.restore();
+              }
+            }
+          } else {
+            const val = Number(h[activeLens.tupleIndex] ?? 0);
+            if (
+              rangeFilter &&
+              (val < rangeFilter[0] - 1e-6 || val > rangeFilter[1] + 1e-6)
+            ) {
+              dimmedSet?.add(r * data.grid.cols + c);
+              ctx.fillStyle = "rgb(34, 42, 54)";
+              ctx.fill();
+            } else {
+              const p02 = lStats?.p02 ?? 0;
+              const p98 = lStats?.p98 ?? 1;
+              const rawRgb = sampleRamp(
+                val,
+                p02,
+                p98,
+                activeLens.ramp,
+                activeLens.log
+              );
+              const hillMod = shade * 12;
+              const rCol = Math.max(6, Math.min(255, Math.round(rawRgb[0] + hillMod)));
+              const gCol = Math.max(6, Math.min(255, Math.round(rawRgb[1] + hillMod)));
+              const bCol = Math.max(8, Math.min(255, Math.round(rawRgb[2] + hillMod)));
+              ctx.fillStyle = `rgb(${rCol},${gCol},${bCol})`;
+              ctx.fill();
+              if (mottlePat && R >= 6) {
+                ctx.save();
+                ctx.globalAlpha = 0.11;
+                ctx.fillStyle = mottlePat;
+                ctx.fill();
+                ctx.restore();
+              }
+            }
+          }
+
+          // Griglia esagonale chiara e sottile (omessa dentro i cluster Carcassonne in vista Terreno)
+          const isMergedTile = isTerrain && urbanTopology.multiHexKeys.has(`${c},${r}`);
+          if (!isMergedTile) {
+            ctx.strokeStyle = !inER
+              ? "rgba(255, 255, 255, 0.06)"
+              : isTerrain
+              ? "rgba(255, 255, 255, 0.13)"
+              : "rgba(255, 255, 255, 0.16)";
+            ctx.lineWidth = R >= 14 ? 0.85 : 0.65;
+            traceHex(sx, sy, R);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // 3. Costa adriatica con anelli batimetrici turchesi concentrici e riva sabbiosa
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (const [x0, y0, x1, y1] of staticEdges.coastSegs) {
+        const [sx0, sy0] = boardToScreen(x0, y0);
+        const [sx1, sy1] = boardToScreen(x1, y1);
+        ctx.moveTo(sx0, sy0);
+        ctx.lineTo(sx1, sy1);
+      }
+      ctx.strokeStyle = "rgba(88, 178, 222, 0.28)";
+      ctx.lineWidth = Math.max(7.5, R * 0.82);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(165, 226, 248, 0.34)";
+      ctx.lineWidth = Math.max(4.2, R * 0.44);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(46, 38, 26, 0.56)";
+      ctx.lineWidth = Math.max(2.6, R * 0.24);
+      ctx.stroke();
+      ctx.strokeStyle = "#d9c589";
+      ctx.lineWidth = Math.max(1.5, R * 0.14);
+      ctx.stroke();
+      ctx.restore();
+
+      const traceSmoothPolyline = (pts: number[][]) => {
+        if (pts.length < 2) return;
+        const [x0, y0] = boardToScreen(pts[0][0], pts[0][1]);
+        ctx.moveTo(x0, y0);
+        if (pts.length === 2) {
+          const [x1, y1] = boardToScreen(pts[1][0], pts[1][1]);
+          ctx.lineTo(x1, y1);
+          return;
+        }
+        const [x1, y1] = boardToScreen(pts[1][0], pts[1][1]);
+        ctx.lineTo((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+        for (let i = 1; i < pts.length - 1; i++) {
+          const [cx, cy] = boardToScreen(pts[i][0], pts[i][1]);
+          const [nx, ny] = boardToScreen(pts[i + 1][0], pts[i + 1][1]);
+          ctx.quadraticCurveTo(cx, cy, (cx + nx) * 0.5, (cy + ny) * 0.5);
+        }
+        const last = pts[pts.length - 1];
+        const [lx, ly] = boardToScreen(last[0], last[1]);
+        ctx.lineTo(lx, ly);
+      };
+
+      // 4. Fiumi gerarchici (azzurro nitido a 2 passate fuse per confluenze organiche)
+      if (layers.rivers) {
+        const traceRiverTier = (arr: RiverPolyline[]) => {
+          ctx.beginPath();
+          for (const rv of arr) traceSmoothPolyline(rv.p);
+        };
+
+        ctx.save();
+        if (selectedRiverName) {
+          ctx.globalAlpha = isTerrain ? 0.52 : 0.42;
+        } else if (!isTerrain) {
+          ctx.globalAlpha = 0.72;
+        }
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        if (R >= 6.8 && riverGroups.rank3.length > 0) {
+          traceRiverTier(riverGroups.rank3);
+          ctx.strokeStyle = "rgba(18, 46, 72, 0.56)";
+          ctx.lineWidth = Math.max(1.5, R * 0.14);
+          ctx.stroke();
+          ctx.strokeStyle = "#4892c7";
+          ctx.lineWidth = Math.max(0.85, R * 0.085);
+          ctx.stroke();
+        }
+
+        if (riverGroups.rank2.length > 0) {
+          traceRiverTier(riverGroups.rank2);
+          ctx.strokeStyle = "rgba(16, 44, 70, 0.65)";
+          ctx.lineWidth = Math.max(2.1, R * 0.21);
+          ctx.stroke();
+          ctx.strokeStyle = "#3f8cc4";
+          ctx.lineWidth = Math.max(1.25, R * 0.13);
+          ctx.stroke();
+          if (R >= 12.0) {
+            ctx.strokeStyle = "rgba(142, 206, 245, 0.52)";
+            ctx.lineWidth = Math.max(0.55, R * 0.045);
+            ctx.stroke();
+          }
+        }
+
+        if (riverGroups.rank1.length > 0) {
+          traceRiverTier(riverGroups.rank1);
+          ctx.strokeStyle = "rgba(12, 36, 62, 0.76)";
+          ctx.lineWidth = Math.max(3.4, R * 0.36);
+          ctx.stroke();
+          ctx.strokeStyle = "#3684c2";
+          ctx.lineWidth = Math.max(2.1, R * 0.24);
+          ctx.stroke();
+          if (R >= 9.0) {
+            ctx.strokeStyle = "rgba(154, 214, 248, 0.58)";
+            ctx.lineWidth = Math.max(0.8, R * 0.075);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      // 4b. Radura urbana morbida stile Carcassonne (senza mura: bordo sfumato verso la campagna + ponti sabbiosi e stradine crema)
+      if (isTerrain && R >= 4.6) {
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Passata 1: alone morbido di transizione tra prato/campi e terra battuta del borgo
+        for (const br of urbanTopology.urbanBridges) {
+          const [sx0, sy0] = boardToScreen(br.x0, br.y0);
+          const [sx1, sy1] = boardToScreen(br.x1, br.y1);
+          if (Math.max(sx0, sx1) < -R * 2 || Math.min(sx0, sx1) > size.w + R * 2) continue;
+          if (Math.max(sy0, sy1) < -R * 2 || Math.min(sy0, sy1) > size.h + R * 2) continue;
+          ctx.strokeStyle = br.isStone ? "rgba(182, 174, 142, 0.44)" : "rgba(162, 140, 92, 0.46)";
+          ctx.lineWidth = 1.56 * R;
+          ctx.beginPath();
+          ctx.moveTo(sx0, sy0);
+          ctx.lineTo(sx1, sy1);
+          ctx.stroke();
+        }
+        for (const sp of urbanTopology.urbanHexSpots) {
+          const [sx, sy] = boardToScreen(sp.gx, sp.gy);
+          if (sx < -R * 2 || sx > size.w + R * 2 || sy < -R * 2 || sy > size.h + R * 2) continue;
+          ctx.fillStyle = sp.isStone ? "rgba(182, 174, 142, 0.44)" : "rgba(162, 140, 92, 0.46)";
+          ctx.beginPath();
+          ctx.arc(sx, sy, (sp.rad + 0.14) * R, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Passata 2: terreno caldo sabbioso/ocra del tessuto urbano fuso
+        for (const br of urbanTopology.urbanBridges) {
+          const [sx0, sx1] = [boardToScreen(br.x0, br.y0), boardToScreen(br.x1, br.y1)];
+          if (Math.max(sx0[0], sx1[0]) < -R * 2 || Math.min(sx0[0], sx1[0]) > size.w + R * 2) continue;
+          if (Math.max(sx0[1], sx1[1]) < -R * 2 || Math.min(sx0[1], sx1[1]) > size.h + R * 2) continue;
+          ctx.strokeStyle = br.isStone ? "rgba(206, 196, 168, 0.86)" : "rgba(196, 164, 114, 0.88)";
+          ctx.lineWidth = 1.32 * R;
+          ctx.beginPath();
+          ctx.moveTo(sx0[0], sx0[1]);
+          ctx.lineTo(sx1[0], sx1[1]);
+          ctx.stroke();
+        }
+        for (const sp of urbanTopology.urbanHexSpots) {
+          const [sx, sy] = boardToScreen(sp.gx, sp.gy);
+          if (sx < -R * 2 || sx > size.w + R * 2 || sy < -R * 2 || sy > size.h + R * 2) continue;
+          ctx.fillStyle = sp.isStone ? "rgba(206, 196, 168, 0.86)" : "rgba(196, 164, 114, 0.88)";
+          ctx.beginPath();
+          ctx.arc(sx, sy, sp.rad * R, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Passata 3: cuore chiaro ocra-crema sotto le casette
+        for (const br of urbanTopology.urbanBridges) {
+          const [sx0, sx1] = [boardToScreen(br.x0, br.y0), boardToScreen(br.x1, br.y1)];
+          if (Math.max(sx0[0], sx1[0]) < -R * 2 || Math.min(sx0[0], sx1[0]) > size.w + R * 2) continue;
+          if (Math.max(sx0[1], sx1[1]) < -R * 2 || Math.min(sx0[1], sx1[1]) > size.h + R * 2) continue;
+          ctx.strokeStyle = br.isStone ? "rgba(224, 215, 190, 0.90)" : "rgba(216, 188, 138, 0.90)";
+          ctx.lineWidth = 0.98 * R;
+          ctx.beginPath();
+          ctx.moveTo(sx0[0], sx0[1]);
+          ctx.lineTo(sx1[0], sx1[1]);
+          ctx.stroke();
+        }
+        for (const sp of urbanTopology.urbanHexSpots) {
+          const [sx, sy] = boardToScreen(sp.gx, sp.gy);
+          if (sx < -R * 2 || sx > size.w + R * 2 || sy < -R * 2 || sy > size.h + R * 2) continue;
+          ctx.fillStyle = sp.isStone ? "rgba(224, 215, 190, 0.90)" : "rgba(216, 188, 138, 0.90)";
+          ctx.beginPath();
+          ctx.arc(sx, sy, sp.rad * 0.74 * R, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Passata 4: stradine crema sinuose stile Carcassonne che uniscono le casette
+        if (R >= 7.5 && urbanTopology.urbanBridges.length > 0) {
+          ctx.beginPath();
+          for (const br of urbanTopology.urbanBridges) {
+            const [sx0, sy0] = boardToScreen(br.x0, br.y0);
+            const [sx1, sy1] = boardToScreen(br.x1, br.y1);
+            if (Math.max(sx0, sx1) < -R * 2 || Math.min(sx0, sx1) > size.w + R * 2) continue;
+            if (Math.max(sy0, sy1) < -R * 2 || Math.min(sy0, sy1) > size.h + R * 2) continue;
+            const mx = (sx0 + sx1) * 0.5;
+            const my = (sy0 + sy1) * 0.5;
+            const dx = sx1 - sx0;
+            const dy = sy1 - sy0;
+            const sway = ((br.seed % 2 === 0 ? 1 : -1) * 0.12);
+            ctx.moveTo(sx0, sy0);
+            ctx.quadraticCurveTo(mx - dy * sway, my + dx * sway, sx1, sy1);
+          }
+          ctx.strokeStyle = "rgba(136, 112, 74, 0.52)";
+          ctx.lineWidth = Math.max(2.2, R * 0.16);
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(244, 232, 202, 0.88)";
+          ctx.lineWidth = Math.max(1.3, R * 0.095);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // 5a. Sprite naturalistici 2.5D ordinati riga-per-riga
+      const pickVar = (arr: HTMLCanvasElement[], seedVal: number) =>
+        arr[Math.abs(seedVal) % arr.length];
+
+      if (R >= 5.0) {
+        for (let r = rStart; r <= rEnd; r++) {
+          for (let parity = 0; parity < 2; parity++) {
+            const firstC = cStart % 2 === parity ? cStart : cStart + 1;
+            for (let c = firstC; c <= cEnd; c += 2) {
+              const h = getHexAt(c, r);
+              if (!h || h[2] < 3) continue;
+              const inER = h[2] === 4;
+              const biome = h[3];
+              const relief = h[4];
+              const isDimmed = dimmedSet?.has(r * data.grid.cols + c) ?? false;
+              if (!isTerrain && (!inER || isDimmed)) continue;
+              if (inER && urbanTopology.byKey.has(`${c},${r}`)) continue;
+
+              const [gx, gy] = hexToBoard(c, r);
+              const [sx, sy] = boardToScreen(gx, gy);
+              const varSeed = c * 31 + r * 17;
+              const rnd = hash2d(c, r);
+
+              let sprite: HTMLCanvasElement | null = null;
+              let scaleMul = 2.15;
+              let alpha = inER ? 1.0 : 0.34;
+              let overlaySprite: HTMLCanvasElement | null = null;
+              let overlayScaleMul = 2.2;
+              let overlayAlpha = alpha;
+
+              if (relief === 3) {
+                sprite = pickVar(artAtlas.sprites.peak, varSeed);
+                scaleMul = 2.38;
+                if (!isTerrain) alpha = 0.32;
+              } else if (relief === 2) {
+                sprite = pickVar(artAtlas.sprites.mountain, varSeed);
+                scaleMul = 2.32;
+                if (!isTerrain) alpha = 0.3;
+              } else if (relief === 1 && R >= 5.5) {
+                sprite = pickVar(artAtlas.sprites.hill, varSeed);
+                scaleMul = 2.2;
+                if (!isTerrain) {
+                  alpha = 0.25;
+                } else {
+                  if (biome === 3 && R >= 6.0) {
+                    overlaySprite = pickVar(artAtlas.sprites.hillTreesConifer, varSeed);
+                    overlayScaleMul = 2.2;
+                  } else if (biome === 2 && R >= 6.0) {
+                    overlaySprite = pickVar(artAtlas.sprites.hillTreesMixed, varSeed);
+                    overlayScaleMul = 2.2;
+                  } else if (biome === 1 && R >= 6.0) {
+                    overlaySprite = pickVar(artAtlas.sprites.hillTreesBroadleaf, varSeed);
+                    overlayScaleMul = 2.2;
+                  } else if (biome === 4 && R >= 8.5) {
+                    overlaySprite = pickVar(artAtlas.sprites.shrubland, varSeed);
+                    overlayScaleMul = 1.65;
+                    overlayAlpha = inER ? 0.85 : 0.25;
+                  } else if (biome === 6 && R >= 10.5 && rnd < 0.28) {
+                    overlaySprite = pickVar(artAtlas.sprites.farmstead, varSeed);
+                    overlayScaleMul = 1.3;
+                    overlayAlpha = inER ? 0.92 : 0.3;
+                  }
+                }
+              } else if (isTerrain) {
+                if (biome === 3 && R >= 6.0) {
+                  sprite = pickVar(artAtlas.sprites.conifer, varSeed);
+                } else if (biome === 2 && R >= 6.0) {
+                  sprite = pickVar(artAtlas.sprites.mixedForest, varSeed);
+                } else if (biome === 1 && R >= 6.0) {
+                  sprite = pickVar(artAtlas.sprites.broadleaf, varSeed);
+                } else if (biome === 6 && R >= 9.5 && rnd < 0.34) {
+                  sprite = pickVar(artAtlas.sprites.farmstead, varSeed);
+                  scaleMul = 1.6;
+                } else if (biome === 5 && R >= 10.0 && rnd < 0.78) {
+                  sprite = pickVar(artAtlas.sprites.meadow, varSeed);
+                  scaleMul = 1.85;
+                } else if (biome === 4 && R >= 8.5) {
+                  sprite = pickVar(artAtlas.sprites.shrubland, varSeed);
+                  scaleMul = 1.85;
+                } else if ((biome === 0 || biome === 7) && R >= 6.5) {
+                  sprite = pickVar(artAtlas.sprites.wetland, varSeed);
+                  scaleMul = 2.0;
+                }
+              } else if (biome === 6 && R >= 16 && rnd < 0.28) {
+                sprite = pickVar(artAtlas.sprites.farmstead, varSeed);
+                scaleMul = 1.5;
+                alpha = 0.48;
+              }
+
+              if (sprite) {
+                const sw = R * scaleMul;
+                const sh = sw;
+                if (alpha < 0.99) {
+                  ctx.save();
+                  ctx.globalAlpha = alpha;
+                  ctx.drawImage(sprite, sx - sw * 0.5, sy - sh * 0.54, sw, sh);
+                  ctx.restore();
+                } else {
+                  ctx.drawImage(sprite, sx - sw * 0.5, sy - sh * 0.54, sw, sh);
+                }
+              }
+              if (overlaySprite) {
+                const sw = R * overlayScaleMul;
+                const sh = sw;
+                if (overlayAlpha < 0.99) {
+                  ctx.save();
+                  ctx.globalAlpha = overlayAlpha;
+                  ctx.drawImage(overlaySprite, sx - sw * 0.5, sy - sh * 0.54, sw, sh);
+                  ctx.restore();
+                } else {
+                  ctx.drawImage(overlaySprite, sx - sw * 0.5, sy - sh * 0.54, sw, sh);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 5b. Casette, cespugli e monumenti Carcassonne ordinati globalmente per Y (anche a cavallo fra esagoni!)
+      if (R >= 5.0) {
+        const colsTotal = data.grid.cols;
+        for (const it of urbanTopology.sceneItems) {
+          if (R < it.minR) continue;
+          if (!isTerrain) {
+            if (!it.showInLens) continue;
+            if (dimmedSet?.has(it.row * colsTotal + it.col)) continue;
+          }
+          const [sx, sy] = boardToScreen(it.gx, it.gy);
+          const sw = R * it.scale;
+          if (sx < -sw || sx > size.w + sw || sy < -sw || sy > size.h + sw) continue;
+
+          let sprite: HTMLCanvasElement;
+          switch (it.kind) {
+            case "landmark_bologna":
+              sprite = artAtlas.sprites.landmarkBologna;
+              break;
+            case "landmark_historic":
+              sprite = pickVar(artAtlas.sprites.landmarkHistoric, it.varSeed);
+              break;
+            case "landmark_borgo_stone":
+              sprite = pickVar(artAtlas.sprites.landmarkBorgoStone, it.varSeed);
+              break;
+            case "landmark_borgo_plain":
+              sprite = pickVar(artAtlas.sprites.landmarkBorgoPlain, it.varSeed);
+              break;
+            case "house_stone":
+              sprite = pickVar(artAtlas.sprites.cozyHouseStone, it.varSeed);
+              break;
+            case "bush":
+              sprite = pickVar(artAtlas.sprites.cozyBush, it.varSeed);
+              break;
+            default:
+              sprite = pickVar(artAtlas.sprites.cozyHouseBrick, it.varSeed);
+              break;
+          }
+
+          if (!isTerrain && it.lensAlpha < 0.99) {
+            ctx.save();
+            ctx.globalAlpha = it.lensAlpha;
+            ctx.drawImage(sprite, sx - sw * 0.5, sy - sw * 0.58, sw, sw);
+            ctx.restore();
+          } else {
+            ctx.drawImage(sprite, sx - sw * 0.5, sy - sw * 0.58, sw, sw);
+          }
+        }
+      }
+
+      // 6. Strade gerarchiche (Locali, Statali, Autostrade con svincoli a Y curvi e scudetti) e Ferrovie
+      if (layers.roads) {
+        const traceGroup = (arr: RoadPolyline[]) => {
+          ctx.beginPath();
+          for (const r of arr) traceSmoothPolyline(r.p);
+        };
+
+        const traceMotorwayNetwork = () => {
+          ctx.beginPath();
+          for (const r of roadGroups.motorways) traceSmoothPolyline(r.p);
+          for (const fl of roadGroups.flares) {
+            if (fl.length < 3) continue;
+            const [bx, by] = boardToScreen(fl[0][0], fl[0][1]);
+            const [qx, qy] = boardToScreen(fl[1][0], fl[1][1]);
+            const [tx, ty] = boardToScreen(fl[2][0], fl[2][1]);
+            ctx.moveTo(bx, by);
+            ctx.quadraticCurveTo(qx, qy, tx, ty);
+          }
+        };
+
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Livello "s": strade locali (visibili solo da zoom medio in su)
+        if (R >= 8.0 && roadGroups.secondaries.length > 0) {
+          traceGroup(roadGroups.secondaries);
+          ctx.strokeStyle = isTerrain ? "rgba(76, 62, 44, 0.68)" : "rgba(76, 62, 44, 0.45)";
+          ctx.lineWidth = Math.max(1.4, R * 0.105);
+          ctx.stroke();
+          ctx.strokeStyle = isTerrain ? "#e2d6b8" : "rgba(226, 214, 184, 0.72)";
+          ctx.lineWidth = Math.max(0.8, R * 0.058);
+          ctx.stroke();
+        }
+
+        // Livello "p": strade statali / superstrade (tutte le cornici prima dei riempimenti -> incroci puliti)
+        if (roadGroups.primaries.length > 0) {
+          traceGroup(roadGroups.primaries);
+          ctx.strokeStyle = isTerrain ? "#52432f" : "rgba(44, 36, 26, 0.78)";
+          ctx.lineWidth = Math.max(2.1, R * 0.165);
+          ctx.stroke();
+          ctx.strokeStyle = isTerrain ? "#f3e8cc" : "rgba(243, 232, 204, 0.84)";
+          ctx.lineWidth = Math.max(1.15, R * 0.095);
+          ctx.stroke();
+        }
+
+        // Livello "m": autostrade e raccordi + svincoli curvi (4 passate fuse su tutta la rete)
+        if (roadGroups.motorways.length > 0) {
+          if (isTerrain && R >= 7.0) {
+            ctx.save();
+            ctx.translate(0.8, 1.0);
+            traceMotorwayNetwork();
+            ctx.strokeStyle = "rgba(24, 14, 8, 0.24)";
+            ctx.lineWidth = Math.max(3.6, R * 0.30);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          traceMotorwayNetwork();
+          ctx.strokeStyle = isTerrain ? "#472a15" : "rgba(54, 32, 16, 0.82)";
+          ctx.lineWidth = Math.max(3.0, R * 0.255);
+          ctx.stroke();
+
+          ctx.strokeStyle = isTerrain ? "#eba838" : "rgba(235, 168, 56, 0.82)";
+          ctx.lineWidth = Math.max(1.8, R * 0.165);
+          ctx.stroke();
+
+          if (R >= 10.0) {
+            ctx.strokeStyle = isTerrain ? "rgba(255, 245, 212, 0.86)" : "rgba(255, 245, 212, 0.55)";
+            ctx.lineWidth = Math.max(0.65, R * 0.036);
+            ctx.stroke();
+          }
+        }
+
+        // Scudetti verdi autostradali italiani (solo a zoom medio-alto, mai sopra città o altri scudetti)
+        if (R >= 13.5 && roadGroups.motorwayAnchors.length > 0) {
+          ctx.font = "700 9px system-ui, -apple-system, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const sllScreen = data.slls
+            .filter((s) => s.isERLead)
+            .map((s) => {
+              const [bx, by] = hexToBoard(s.hqCol, s.hqRow);
+              return boardToScreen(bx, by);
+            });
+          const placedShields: [number, number][] = [];
+
+          for (const a of roadGroups.motorwayAnchors) {
+            const [sx, sy] = boardToScreen(a.gx, a.gy);
+            if (sx < 26 || sx > size.w - 26 || sy < 20 || sy > size.h - 20) continue;
+            if (placedShields.some(([px, py]) => Math.hypot(sx - px, sy - py) < 110)) continue;
+            if (sllScreen.some(([cx, cy]) => Math.hypot(sx - cx, sy - cy) < 42)) continue;
+            placedShields.push([sx, sy]);
+
+            const tw = ctx.measureText(a.label).width;
+            const bw = Math.max(22, tw + 10);
+            const bh = 14;
+            const rx = sx - bw * 0.5;
+            const ry = sy - bh * 0.5;
+            ctx.fillStyle = "#1f6f43";
+            ctx.strokeStyle = "#eef6ee";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect(rx, ry, bw, bh, 3.5);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = "#ffffff";
+            ctx.fillText(a.label, sx, sy + 0.5);
+          }
+        }
+
+        ctx.restore();
+      }
+
+      if (layers.railways) {
+        ctx.save();
+        for (const line of data.overlays.railways) {
+          ctx.beginPath();
+          for (let i = 0; i < line.length; i++) {
+            const [sx, sy] = boardToScreen(line[i][0], line[i][1]);
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.strokeStyle = "rgba(42, 38, 34, 0.85)";
+          ctx.lineWidth = Math.max(1.2, R * 0.1);
+          ctx.setLineDash([]);
+          ctx.stroke();
+
+          // Traversine perpendicolari lungo il binario
+          ctx.strokeStyle = "rgba(38, 32, 26, 0.88)";
+          ctx.lineWidth = Math.max(2.6, R * 0.2);
+          ctx.setLineDash([1.3, Math.max(3.2, R * 0.28)]);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // 6b. Evidenziazione luminosa dell'intero corso del fiume selezionato
+      if (selectedRiverName && layers.rivers) {
+        const selPolys = data.overlays.rivers.filter(
+          (rv) => rv.n === selectedRiverName
+        );
+        if (selPolys.length > 0) {
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          for (const rv of selPolys) traceSmoothPolyline(rv.p);
+
+          ctx.strokeStyle = "rgba(44, 212, 255, 0.34)";
+          ctx.lineWidth = Math.max(9.5, R * 0.88);
+          ctx.stroke();
+
+          ctx.strokeStyle = "rgba(10, 56, 98, 0.92)";
+          ctx.lineWidth = Math.max(4.8, R * 0.44);
+          ctx.stroke();
+
+          ctx.strokeStyle = "#4ce0ff";
+          ctx.lineWidth = Math.max(2.9, R * 0.26);
+          ctx.stroke();
+
+          ctx.strokeStyle = "rgba(235, 252, 255, 0.92)";
+          ctx.lineWidth = Math.max(1.05, R * 0.09);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 7. Confini comunali + provinciali + Etichette Regioni Confinanti in nebbia
+      if (layers.comBorders && (R >= 9 || selectedComuneIdx !== null || cityView)) {
+        ctx.save();
+        ctx.beginPath();
+        for (const [x0, y0, x1, y1] of staticEdges.comBorderSegs) {
+          const [sx0, sy0] = boardToScreen(x0, y0);
+          const [sx1, sy1] = boardToScreen(x1, y1);
+          ctx.moveTo(sx0, sy0);
+          ctx.lineTo(sx1, sy1);
+        }
+        ctx.strokeStyle =
+          R >= 14
+            ? "rgba(232, 220, 192, 0.36)"
+            : "rgba(232, 220, 192, 0.22)";
+        ctx.lineWidth = R >= 14 ? 1.15 : 0.85;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      for (const [x0, y0, x1, y1] of staticEdges.provBorderSegs) {
+        const [sx0, sy0] = boardToScreen(x0, y0);
+        const [sx1, sy1] = boardToScreen(x1, y1);
+        ctx.moveTo(sx0, sy0);
+        ctx.lineTo(sx1, sy1);
+      }
+      ctx.strokeStyle = "rgba(232, 220, 192, 0.24)";
+      ctx.setLineDash([3, 3]);
+      ctx.lineWidth = 1.05;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = `600 ${Math.max(11, Math.min(18, R * 1.45))}px Cinzel, serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(216, 206, 184, 0.28)";
+      for (const lbl of data.contextLabels) {
+        const [sx, sy] = boardToScreen(lbl.gx, lbl.gy);
+        ctx.fillText(lbl.name.split("").join(" "), sx, sy);
+      }
+      ctx.restore();
+
+      // 8. Nastro di confine Civilization continuo attorno all'Emilia-Romagna
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (const [x0, y0, x1, y1] of staticEdges.erBorderSegs) {
+        const [sx0, sy0] = boardToScreen(x0, y0);
+        const [sx1, sy1] = boardToScreen(x1, y1);
+        ctx.moveTo(sx0, sy0);
+        ctx.lineTo(sx1, sy1);
+      }
+      ctx.strokeStyle = "rgba(232, 192, 92, 0.42)";
+      ctx.lineWidth = Math.max(4.5, R * 0.4);
+      ctx.stroke();
+      ctx.strokeStyle = "#16202e";
+      ctx.lineWidth = Math.max(2.2, R * 0.2);
+      ctx.stroke();
+      ctx.strokeStyle = "#f0cc74";
+      ctx.lineWidth = Math.max(1.2, R * 0.11);
+      ctx.stroke();
+      ctx.restore();
+
+      // 8b. Parchi Naturali (perimetri esagonali stile Civ, Opzione A)
+      if (layers.parks || selectedParkIdx !== null) {
+        for (const { park, segs } of parkEdges) {
+          const isSelPark = park.idx === selectedParkIdx;
+          if (!layers.parks && !isSelPark) continue;
+          const isNat = park.kind === "nazionale" || park.kind === "interregionale";
+
+          // Velatura verde smeraldo morbida sugli esagoni del parco
+          ctx.save();
+          ctx.fillStyle = isSelPark
+            ? "rgba(72, 232, 132, 0.25)"
+            : isNat
+            ? "rgba(44, 178, 96, 0.19)"
+            : "rgba(92, 206, 126, 0.14)";
+          for (const [c, r] of park.hexes) {
+            const [gx, gy] = hexToBoard(c, r);
+            const [sx, sy] = boardToScreen(gx, gy);
+            if (sx < -R * 2 || sx > size.w + R * 2 || sy < -R * 2 || sy > size.h + R * 2) {
+              continue;
+            }
+            traceHex(sx, sy, R + 0.2);
+            ctx.fill();
+          }
+
+          // Bordo esagonale esterno (con alone acceso se selezionato in Vista Parco)
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          for (const [x0, y0, x1, y1] of segs) {
+            const [sx0, sy0] = boardToScreen(x0, y0);
+            const [sx1, sy1] = boardToScreen(x1, y1);
+            ctx.moveTo(sx0, sy0);
+            ctx.lineTo(sx1, sy1);
+          }
+          if (isSelPark) {
+            ctx.strokeStyle = "rgba(72, 240, 140, 0.36)";
+            ctx.lineWidth = Math.max(6.5, R * 0.58);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = "#0b2416";
+          ctx.lineWidth = Math.max(isSelPark ? 3.2 : 2.3, R * (isSelPark ? 0.28 : 0.2));
+          ctx.stroke();
+          ctx.strokeStyle = isSelPark
+            ? "#72ffad"
+            : isNat
+            ? "#38d678"
+            : "#74de94";
+          ctx.lineWidth = Math.max(isSelPark ? 2.0 : 1.35, R * (isSelPark ? 0.17 : 0.12));
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 8c. Perimetro Ciano Luminoso per SLL attivo e Oro Brillante per Comune selezionato
+      if (selectionEdges.sllSegs.length > 0) {
+        const sllFocus = selectedComuneIdx === null;
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        for (const [x0, y0, x1, y1] of selectionEdges.sllSegs) {
+          const [sx0, sy0] = boardToScreen(x0, y0);
+          const [sx1, sy1] = boardToScreen(x1, y1);
+          ctx.moveTo(sx0, sy0);
+          ctx.lineTo(sx1, sy1);
+        }
+        ctx.strokeStyle = sllFocus
+          ? "rgba(68, 224, 255, 0.34)"
+          : "rgba(68, 224, 255, 0.18)";
+        ctx.lineWidth = Math.max(sllFocus ? 7 : 4.5, R * (sllFocus ? 0.65 : 0.42));
+        ctx.stroke();
+        ctx.strokeStyle = "#0b1a28";
+        ctx.lineWidth = Math.max(sllFocus ? 3.2 : 2.2, R * 0.24);
+        ctx.stroke();
+        ctx.strokeStyle = sllFocus ? "#5ce6ff" : "rgba(92, 230, 255, 0.58)";
+        ctx.lineWidth = Math.max(sllFocus ? 1.8 : 1.2, R * 0.14);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (selectionEdges.comSegs.length > 0) {
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        for (const [x0, y0, x1, y1] of selectionEdges.comSegs) {
+          const [sx0, sy0] = boardToScreen(x0, y0);
+          const [sx1, sy1] = boardToScreen(x1, y1);
+          ctx.moveTo(sx0, sy0);
+          ctx.lineTo(sx1, sy1);
+        }
+        ctx.strokeStyle = "rgba(242, 201, 76, 0.38)";
+        ctx.lineWidth = Math.max(6.5, R * 0.6);
+        ctx.stroke();
+        ctx.strokeStyle = "#12161e";
+        ctx.lineWidth = Math.max(3.2, R * 0.28);
+        ctx.stroke();
+        ctx.strokeStyle = "#ffe484";
+        ctx.lineWidth = Math.max(1.9, R * 0.17);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 9. In Vista Città: Placche esagonali dei Distretti schematici
+      if (selectedComuneIdx === null && cityView && selectedSllIdx !== null) {
+        const activeCity = data.slls[selectedSllIdx];
+        if (activeCity) {
+          // Placche esagonali dei Distretti schematici
+          for (const dist of activeCity.districts) {
+            const [gx, gy] = hexToBoard(dist.col, dist.row);
+            const [sx, sy] = boardToScreen(gx, gy);
+            const pr = Math.max(11, Math.min(18, R * 0.72));
+            traceHex(sx, sy, pr);
+            ctx.fillStyle = dist.color;
+            ctx.fill();
+            ctx.strokeStyle = "#f5e6c4";
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+            ctx.fillStyle = "#ffffff";
+            ctx.font = `700 ${Math.round(pr * 0.85)}px Inter, sans-serif`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            const glyph =
+              dist.id === "industrial"
+                ? "⚙"
+                : dist.id === "campus"
+                ? "🎓"
+                : dist.id === "harbor"
+                ? "⚓"
+                : dist.id === "tourism"
+                ? "☀"
+                : dist.id === "theater"
+                ? "🎭"
+                : dist.id === "finance"
+                ? "🪙"
+                : "⚡";
+            ctx.fillText(glyph, sx, sy + 1);
+          }
+        }
+      }
+
+      // 10. Meraviglie (UNESCO & Parchi), Porti/Aeroporti, Risorse Energetiche
+      if (layers.wonders) {
+        for (const w of data.overlays.wonders) {
+          const [sx, sy] = boardToScreen(w.gx, w.gy);
+          if (w.kind === "unesco") {
+            ctx.drawImage(artAtlas.sprites.wonderArch, sx - 13, sy - 14, 26, 26);
+          } else {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(sx, sy, 9.5, 0, Math.PI * 2);
+            ctx.fillStyle = "#183824";
+            ctx.fill();
+            ctx.strokeStyle = "#6fcf97";
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+            ctx.fillStyle = "#f8eed6";
+            ctx.font = "11px sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("🌲", sx, sy + 0.5);
+            ctx.restore();
+          }
+        }
+      }
+
+      if (layers.hubs) {
+        for (const hb of data.overlays.hubs) {
+          const [sx, sy] = boardToScreen(hb.gx, hb.gy);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sx, sy, 9, 0, Math.PI * 2);
+          ctx.fillStyle = "#14273b";
+          ctx.fill();
+          ctx.strokeStyle = "#5fa8e0";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = "#eaf5ff";
+          ctx.font = "10.5px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(hb.kind === "port" ? "⚓" : "✈", sx, sy + 0.5);
+          ctx.restore();
+        }
+      }
+
+      if (layers.resources) {
+        for (const res of data.overlays.resources) {
+          const [sx, sy] = boardToScreen(res.gx, res.gy);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sx, sy, 9, 0, Math.PI * 2);
+          ctx.fillStyle = res.fuel === "hydro" ? "#10324a" : "#3d1e14";
+          ctx.fill();
+          ctx.strokeStyle = res.fuel === "hydro" ? "#4fc3f7" : "#ff9852";
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "10px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(res.fuel === "hydro" ? "💧" : "🔥", sx, sy + 0.5);
+          ctx.restore();
+        }
+      }
+
+      // 11. Esagono selezionato evidenziato in oro (hover gestito dal secondo canvas overlay)
+      if (selectedHexKey) {
+        const [pc, pr] = selectedHexKey.split(",").map(Number);
+        const ph = getHexAt(pc, pr);
+        if (ph && ph[HEX_IDX.KIND] === 4) {
+          const [gx, gy] = hexToBoard(ph[HEX_IDX.COL], ph[HEX_IDX.ROW]);
+          const [sx, sy] = boardToScreen(gx, gy);
+          traceHex(sx, sy, R);
+          ctx.strokeStyle = "#ffe484";
+          ctx.lineWidth = 2.8;
+          ctx.stroke();
+        }
+      }
+
+      // 12. TARGHE CITTÀ (CITY BANNERS) IN PURO STILE CIVILIZATION VI!
+      const placedBanners: BannerRect[] = [];
+      const minPopForZoom =
+        R >= 14 ? 0 : R >= 9.5 ? 32_000 : R >= 7.2 ? 95_000 : 165_000;
+
+      // Metti la città selezionata per prima così ha sempre priorità anti-collisione (escludi SLL extra-regionali)
+      const orderedSlls: SllCity[] = [];
+      if (
+        selectedSllIdx !== null &&
+        data.slls[selectedSllIdx] &&
+        data.slls[selectedSllIdx].isERLead
+      ) {
+        orderedSlls.push(data.slls[selectedSllIdx]);
+      }
+      for (const s of data.slls) {
+        if (s.isERLead && s.idx !== selectedSllIdx) orderedSlls.push(s);
+      }
+
+      for (const city of orderedSlls) {
+        const isSelected = city.idx === selectedSllIdx;
+        if (!isSelected && city.pop < minPopForZoom) continue;
+
+        const [gx, gy] = hexToBoard(city.hqCol, city.hqRow);
+        const [sx, sy] = boardToScreen(gx, gy);
+        if (sx < -80 || sx > size.w + 80 || sy < -40 || sy > size.h + 40) {
+          continue;
+        }
+
+        ctx.font = "700 11.5px Cinzel, serif";
+        const nameUpper = city.name.toUpperCase();
+        const nameW = ctx.measureText(nameUpper).width;
+        const popStr = fmtCompact(city.pop);
+        const bw = Math.max(126, nameW + 78);
+        const bh = 23;
+        const bx = sx - bw * 0.5;
+        const by = sy - R * 0.55 - bh;
+
+        // Controllo anti-sovrapposizione targhe
+        const overlaps =
+          !isSelected &&
+          placedBanners.some(
+            (b) =>
+              bx < b.x + b.w + 8 &&
+              bx + bw + 8 > b.x &&
+              by < b.y + b.h + 6 &&
+              by + bh + 6 > b.y
+          );
+        if (overlaps) continue;
+
+        placedBanners.push({ sllIdx: city.idx, x: bx, y: by, w: bw, h: bh });
+
+        // Icona centro città sull'esagono capoluogo solo a zoom panoramico (a zoom ravvicinato lascia visibile rocca/borgo)
+        if (R < 13) {
+          ctx.fillStyle = "rgba(238, 224, 192, 0.92)";
+          ctx.strokeStyle = "#2b2214";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(3.5, Math.min(5.5, R * 0.34)), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Capsula principale scura bordata oro (o ciano se attiva in Vista Città)
+        ctx.save();
+        ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 2;
+        ctx.fillStyle = isSelected ? "#16293d" : "rgba(15, 23, 35, 0.94)";
+        ctx.strokeStyle = isSelected ? "#5ce6ff" : "#c9a45c";
+        ctx.lineWidth = isSelected ? 1.8 : 1.2;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, 11.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Scudo popolazione colorato a sinistra
+        const pillW = 44;
+        ctx.fillStyle = tierColor(city.pop);
+        ctx.beginPath();
+        ctx.roundRect(bx + 1.5, by + 1.5, pillW, bh - 3, [10, 4, 4, 10]);
+        ctx.fill();
+
+        ctx.fillStyle = "#081018";
+        ctx.font = "700 10.5px Inter, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(popStr, bx + 1.5 + pillW * 0.5, by + bh * 0.5 + 0.5);
+
+        // Nome città al centro
+        ctx.fillStyle = "#f4ebd4";
+        ctx.font = "700 11.5px Cinzel, serif";
+        ctx.textAlign = "center";
+        ctx.fillText(
+          nameUpper,
+          bx + pillW + (bw - pillW - 24) * 0.5,
+          by + bh * 0.5 + 1
+        );
+
+        // Emblema specializzazione a destra
+        const ex = bx + bw - 12;
+        const ey = by + bh * 0.5;
+        ctx.fillStyle = "#203044";
+        ctx.strokeStyle = "#c9a45c";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(ex, ey, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = "10px sans-serif";
+        ctx.fillStyle = "#f2dca6";
+        ctx.fillText(specShortGlyph(city.specTitle), ex, ey + 0.5);
+
+        // Se questa città è selezionata in Vista Città, mostra la seconda barra con le 5 Rese!
+        if (isSelected && cityView) {
+          const yText = `🌾 ${fmtCompact(city.yields.food)}  ·  ⚙ ${fmtCompact(city.yields.prod)}  ·  🪙 ${(city.yields.gold / 1000).toFixed(1).replace(".", ",")} mld  ·  🧪 ${fmtCompact(city.yields.sci)}  ·  🎭 ${fmtCompact(city.yields.cul)}`;
+          ctx.font = "600 10px Inter, sans-serif";
+          const yw = ctx.measureText(yText).width + 20;
+          const yx = sx - yw * 0.5;
+          const yy = by + bh + 3;
+          ctx.fillStyle = "rgba(11, 18, 28, 0.94)";
+          ctx.strokeStyle = "rgba(201, 164, 92, 0.7)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(yx, yy, yw, 18, 9);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#e8dcc0";
+          ctx.textAlign = "center";
+          ctx.fillText(yText, sx, yy + 9.5);
+        }
+      }
+
+      bannerRectsRef.current = placedBanners;
+
+      // 12a. Etichette dei fiumi maggiori orientate lungo l'alveo (cliccabili + anti-collisione con targhe città)
+      const placedRiverLabelRects: RiverLabelRect[] = [];
+      if (layers.rivers && (R >= 5.5 || selectedRiverName) && riverGroups.riverAnchors.length > 0) {
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.lineJoin = "round";
+        const placedRiverLabels: { name: string; sx: number; sy: number }[] = [];
+
+        for (const a of riverGroups.riverAnchors) {
+          const isSel = selectedRiverName === a.name;
+          if (!isSel) {
+            if (a.rank === 2 && R < 9.0) continue;
+            if (a.rank === 3 && R < 13.5) continue;
+          }
+          const [sx, sy] = boardToScreen(a.gx, a.gy);
+          if (sx < 40 || sx > size.w - 40 || sy < 24 || sy > size.h - 24) continue;
+
+          const hitsBanner = placedBanners.some(
+            (b) =>
+              sx > b.x - 22 &&
+              sx < b.x + b.w + 22 &&
+              sy > b.y - 12 &&
+              sy < b.y + b.h + 12
+          );
+          if (hitsBanner && !isSel) continue;
+
+          const tooClose = placedRiverLabels.some((p) => {
+            const d = Math.hypot(sx - p.sx, sy - p.sy);
+            return d < (p.name === a.name ? 160 : 88);
+          });
+          if (tooClose) continue;
+          placedRiverLabels.push({ name: a.name, sx, sy });
+
+          const baseSize = a.rank === 1 ? 11 : a.rank === 2 ? 10 : 9.5;
+          const fontSize = isSel ? baseSize + 1 : baseSize;
+          ctx.font =
+            isSel || a.rank === 1
+              ? `italic 700 ${fontSize}px Georgia, serif`
+              : `italic 600 ${fontSize}px Georgia, serif`;
+
+          const tw = ctx.measureText(a.name).width;
+          const hw = tw * 0.5 + 8;
+          const hh = 11;
+          placedRiverLabelRects.push({
+            name: a.name,
+            cx: sx + Math.sin(a.angle) * 5,
+            cy: sy - Math.cos(a.angle) * 5,
+            hw,
+            hh,
+            angle: a.angle,
+          });
+
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.rotate(a.angle);
+
+          if (isSel) {
+            const pw = tw + 14;
+            const ph = 18;
+            const px = -pw * 0.5;
+            const py = -5 - ph * 0.5;
+            ctx.fillStyle = "rgba(8, 34, 58, 0.92)";
+            ctx.strokeStyle = "#5ce1ff";
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.roundRect(px, py, pw, ph, 9);
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          ctx.strokeStyle = "rgba(10, 24, 40, 0.88)";
+          ctx.lineWidth = 3.0;
+          ctx.strokeText(a.name, 0, -5);
+          ctx.fillStyle = isSel ? "#ffffff" : "#d2f0ff";
+          ctx.fillText(a.name, 0, -5);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+      riverLabelRectsRef.current = placedRiverLabelRects;
+
+      // 12b. Emblemi cliccabili dei Parchi Naturali quando il layer è acceso o un parco è selezionato
+      const placedParkBadges: ParkBadgeRect[] = [];
+      if ((layers.parks || selectedParkIdx !== null) && R >= 6.5) {
+        const orderedParks = [...(data.parks ?? [])].sort((a, b) => {
+          if (a.idx === selectedParkIdx) return -1;
+          if (b.idx === selectedParkIdx) return 1;
+          return b.areaKm2 - a.areaKm2;
+        });
+
+        for (const park of orderedParks) {
+          const isSelPark = park.idx === selectedParkIdx;
+          if (!layers.parks && !isSelPark) continue;
+          const [sx, sy] = boardToScreen(park.gx, park.gy);
+          if (sx < -90 || sx > size.w + 90 || sy < -30 || sy > size.h + 30) {
+            continue;
+          }
+          const showFull = isSelPark || R >= 10.5;
+          const label = showFull
+            ? `🌲 ${park.shortName}`
+            : "🌲";
+          ctx.font = "600 10.5px Inter, sans-serif";
+          const pw = showFull ? ctx.measureText(label).width + 14 : 22;
+          const ph = 19;
+          const px = sx - pw * 0.5;
+          let py = sy - ph * 0.5 + (R >= 12 ? R * 0.36 : 0);
+
+          const overlappingBanner = placedBanners.find(
+            (b) =>
+              px < b.x + b.w + 4 &&
+              px + pw + 4 > b.x &&
+              py < b.y + b.h + 4 &&
+              py + ph + 4 > b.y
+          );
+          if (isSelPark && overlappingBanner) {
+            py = overlappingBanner.y + overlappingBanner.h + 5;
+          }
+
+          const collides =
+            !isSelPark &&
+            (Boolean(overlappingBanner) ||
+              placedParkBadges.some(
+                (p) =>
+                  px < p.x + p.w + 4 &&
+                  px + pw + 4 > p.x &&
+                  py < p.y + p.h + 4 &&
+                  py + ph + 4 > p.y
+              ));
+          if (collides) continue;
+
+          placedParkBadges.push({
+            parkIdx: park.idx,
+            x: px,
+            y: py,
+            w: pw,
+            h: ph,
+          });
+
+          const isNat =
+            park.kind === "nazionale" || park.kind === "interregionale";
+          ctx.save();
+          ctx.fillStyle = isSelPark
+            ? "rgba(18, 56, 36, 0.96)"
+            : "rgba(13, 32, 24, 0.90)";
+          ctx.strokeStyle = isSelPark
+            ? "#72ffad"
+            : isNat
+            ? "#38d678"
+            : "#6fcf97";
+          ctx.lineWidth = isSelPark ? 1.6 : 1.1;
+          ctx.beginPath();
+          ctx.roundRect(px, py, pw, ph, 9.5);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = isSelPark ? "#eafff2" : "#d8f5e2";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, px + pw * 0.5, py + ph * 0.5 + 0.5);
+          ctx.restore();
+        }
+      }
+      parkRectsRef.current = placedParkBadges;
+
+      // 13. Etichette Comuni allo zoom ravvicinato (R >= 22) quando non già in Vista Comune
+      if (R >= 22 && selectedComuneIdx === null) {
+        ctx.font = "500 10px Inter, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (const com of data.comuni) {
+          const [sx, sy] = boardToScreen(com.gx, com.gy);
+          if (sx < 0 || sx > size.w || sy < 0 || sy > size.h) continue;
+          ctx.fillStyle = "rgba(10, 15, 24, 0.75)";
+          ctx.fillText(com.name, sx + 1, sy + 1);
+          ctx.fillStyle = "rgba(232, 220, 192, 0.86)";
+          ctx.fillText(com.name, sx, sy);
+        }
+      }
+    }, [
+      activeLens,
+      artAtlas,
+      boardToScreen,
+      camera,
+      cityView,
+      data,
+      getHexAt,
+      layers,
+      lensId,
+      parkEdges,
+      rangeFilter,
+      riverGroups,
+      screenToBoard,
+      selectedComuneIdx,
+      selectedHexKey,
+      selectedParkIdx,
+      selectedRiverName,
+      selectedSllIdx,
+      selectionEdges,
+      size.h,
+      size.w,
+      sllHqMap,
+      staticEdges,
+      urbanTopology,
+    ]);
+
+    // DISEGNO OVERLAY HOVER LEGGERO (esagono sotto cursore + fiume evidenziato al passaggio)
+    useEffect(() => {
+      const hCanvas = hoverCanvasRef.current;
+      if (!hCanvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      hCanvas.width = Math.round(size.w * dpr);
+      hCanvas.height = Math.round(size.h * dpr);
+      const hctx = hCanvas.getContext("2d");
+      if (!hctx) return;
+
+      hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      hctx.clearRect(0, 0, size.w, size.h);
+
+      const R = camera.scale;
+      if (hoverState?.hex && hoverState.hex[HEX_IDX.KIND] >= 3) {
+        const [gx, gy] = hexToBoard(
+          hoverState.hex[HEX_IDX.COL],
+          hoverState.hex[HEX_IDX.ROW]
+        );
+        const [sx, sy] = boardToScreen(gx, gy);
+        hctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const vx = sx + HEX_VERTS[i][0] * R;
+          const vy = sy + HEX_VERTS[i][1] * R;
+          if (i === 0) hctx.moveTo(vx, vy);
+          else hctx.lineTo(vx, vy);
+        }
+        hctx.closePath();
+        hctx.strokeStyle = "#f5e6b8";
+        hctx.lineWidth = 2.2;
+        hctx.stroke();
+      }
+
+      const hovRiver = hoverState?.hoverRiverName;
+      if (hovRiver && layers.rivers) {
+        if (hovRiver !== selectedRiverName) {
+          hctx.save();
+          hctx.lineCap = "round";
+          hctx.lineJoin = "round";
+          hctx.beginPath();
+          for (const rv of data.overlays.rivers) {
+            if (rv.n !== hovRiver || rv.p.length < 2) continue;
+            const [x0, y0] = boardToScreen(rv.p[0][0], rv.p[0][1]);
+            hctx.moveTo(x0, y0);
+            if (rv.p.length === 2) {
+              const [x1, y1] = boardToScreen(rv.p[1][0], rv.p[1][1]);
+              hctx.lineTo(x1, y1);
+            } else {
+              const [x1, y1] = boardToScreen(rv.p[1][0], rv.p[1][1]);
+              hctx.lineTo((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+              for (let i = 1; i < rv.p.length - 1; i++) {
+                const [cx, cy] = boardToScreen(rv.p[i][0], rv.p[i][1]);
+                const [nx, ny] = boardToScreen(rv.p[i + 1][0], rv.p[i + 1][1]);
+                hctx.quadraticCurveTo(cx, cy, (cx + nx) * 0.5, (cy + ny) * 0.5);
+              }
+              const last = rv.p[rv.p.length - 1];
+              const [lx, ly] = boardToScreen(last[0], last[1]);
+              hctx.lineTo(lx, ly);
+            }
+          }
+          hctx.strokeStyle = "rgba(124, 228, 255, 0.36)";
+          hctx.lineWidth = Math.max(7, R * 0.52);
+          hctx.stroke();
+          hctx.strokeStyle = "#8ceaff";
+          hctx.lineWidth = Math.max(2.2, R * 0.19);
+          hctx.stroke();
+          hctx.restore();
+        }
+
+        for (const r of riverLabelRectsRef.current) {
+          if (r.name !== hovRiver) continue;
+          hctx.save();
+          hctx.translate(r.cx, r.cy);
+          hctx.rotate(r.angle);
+          const pw = r.hw * 2 - 2;
+          const ph = 18;
+          hctx.fillStyle = "rgba(12, 42, 68, 0.84)";
+          hctx.strokeStyle = "#9beaff";
+          hctx.lineWidth = 1.15;
+          hctx.beginPath();
+          hctx.roundRect(-pw * 0.5, -ph * 0.5, pw, ph, 9);
+          hctx.fill();
+          hctx.stroke();
+
+          hctx.textAlign = "center";
+          hctx.textBaseline = "middle";
+          hctx.lineJoin = "round";
+          hctx.font = "italic 700 11px Georgia, serif";
+          hctx.strokeStyle = "rgba(10, 24, 40, 0.88)";
+          hctx.lineWidth = 3.0;
+          hctx.strokeText(r.name, 0, 0);
+          hctx.fillStyle = "#e6faff";
+          hctx.fillText(r.name, 0, 0);
+          hctx.restore();
+        }
+      }
+    }, [
+      boardToScreen,
+      camera,
+      data.overlays.rivers,
+      hoverState?.hex,
+      hoverState?.hoverRiverName,
+      layers.rivers,
+      selectedRiverName,
+      size.h,
+      size.w,
+    ]);
+
+    // DISEGNO MINIMAPPA IN BASSO A SINISTRA
+    useEffect(() => {
+      const mc = miniRef.current;
+      if (!mc) return;
+      const mw = 210;
+      const mh = 122;
+      const dpr = window.devicePixelRatio || 1;
+      mc.width = mw * dpr;
+      mc.height = mh * dpr;
+      const mctx = mc.getContext("2d");
+      if (!mctx) return;
+      mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      mctx.fillStyle = "#1e4a72";
+      mctx.fillRect(0, 0, mw, mh);
+
+      const sxScale = (mw - 12) / boardMaxX;
+      const syScale = (mh - 12) / boardMaxY;
+      const ms = Math.min(sxScale, syScale);
+      const ox = (mw - boardMaxX * ms) * 0.5;
+      const oy = (mh - boardMaxY * ms) * 0.5;
+
+      const lStats = data.lensStats[lensId];
+
+      for (const h of data.hexes) {
+        const kind = h[2];
+        if (kind < 3) continue;
+        const [gx, gy] = hexToBoard(h[0], h[1]);
+        const px = ox + gx * ms;
+        const py = oy + gy * ms;
+
+        if (kind === 3) {
+          mctx.fillStyle = "rgba(62, 70, 78, 0.45)";
+        } else if (lensId === "terrain") {
+          const bc = BIOME_COLORS[h[3]] ?? [120, 140, 80];
+          mctx.fillStyle = `rgb(${bc[0]},${bc[1]},${bc[2]})`;
+        } else {
+          const val = Number(h[activeLens.tupleIndex] ?? 0);
+          const rgb = sampleRamp(
+            val,
+            lStats?.p02 ?? 0,
+            lStats?.p98 ?? 1,
+            activeLens.ramp,
+            activeLens.log
+          );
+          mctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+        }
+        mctx.fillRect(px - ms * 0.9, py - ms * 0.9, ms * 1.85, ms * 1.85);
+      }
+
+      // Rettangolo viewport oro sulla minimappa
+      const [tlGx, tlGy] = screenToBoard(0, 0);
+      const [brGx, brGy] = screenToBoard(size.w, size.h);
+      const vx = ox + tlGx * ms;
+      const vy = oy + tlGy * ms;
+      const vw = (brGx - tlGx) * ms;
+      const vh = (brGy - tlGy) * ms;
+      mctx.strokeStyle = "#f2c94c";
+      mctx.lineWidth = 1.4;
+      mctx.strokeRect(vx, vy, vw, vh);
+    }, [
+      activeLens,
+      boardMaxX,
+      boardMaxY,
+      camera,
+      data.hexes,
+      data.lensStats,
+      lensId,
+      screenToBoard,
+      size.h,
+      size.w,
+    ]);
+
+    // Gestione mouse e multi-touch (pan + pinch-to-zoom) Mappa principale
+    const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (animRef.current) {
+        cancelAnimationFrame(animRef.current);
+        animRef.current = null;
+      }
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const rect = e.currentTarget.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      activePointersRef.current.set(e.pointerId, { x: sx, y: sy });
+
+      if (activePointersRef.current.size === 2) {
+        const pts = Array.from(activePointersRef.current.values());
+        const dist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const midX = (pts[0].x + pts[1].x) * 0.5;
+        const midY = (pts[0].y + pts[1].y) * 0.5;
+        const [anchorGx, anchorGy] = screenToBoard(midX, midY);
+        pinchRef.current = {
+          startDist: dist,
+          startScale: camera.scale,
+          anchorGx,
+          anchorGy,
+        };
+        dragRef.current.active = false;
+        dragRef.current.moved = true;
+        return;
+      }
+
+      dragRef.current = {
+        active: true,
+        moved: false,
+        startX: e.clientX,
+        startY: e.clientY,
+        startCam: { ...camera },
+      };
+    };
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      if (activePointersRef.current.has(e.pointerId)) {
+        activePointersRef.current.set(e.pointerId, { x: sx, y: sy });
+      }
+
+      if (activePointersRef.current.size >= 2 && pinchRef.current) {
+        const pts = Array.from(activePointersRef.current.values());
+        const dist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const midX = (pts[0].x + pts[1].x) * 0.5;
+        const midY = (pts[0].y + pts[1].y) * 0.5;
+        const nextScale = Math.max(
+          4.8,
+          Math.min(48, pinchRef.current.startScale * (dist / pinchRef.current.startDist))
+        );
+        const nextGx = pinchRef.current.anchorGx - (midX - size.w * 0.5) / nextScale;
+        const nextGy = pinchRef.current.anchorGy - (midY - size.h * 0.5) / nextScale;
+        onCameraChange(clampCamera({ gx: nextGx, gy: nextGy, scale: nextScale }));
+        return;
+      }
+
+      if (dragRef.current.active) {
+        const dx = e.clientX - dragRef.current.startX;
+        const dy = e.clientY - dragRef.current.startY;
+        if (Math.hypot(dx, dy) > 4) {
+          dragRef.current.moved = true;
+        }
+        onCameraChange(
+          clampCamera({
+            ...dragRef.current.startCam,
+            gx: dragRef.current.startCam.gx - dx / dragRef.current.startCam.scale,
+            gy: dragRef.current.startCam.gy - dy / dragRef.current.startCam.scale,
+          })
+        );
+        return;
+      }
+
+      // Hit-test targhe città, badge parchi, etichette fiumi e alveo diretto dei fiumi
+      const hitBanner = bannerRectsRef.current.find(
+        (b) => sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h
+      );
+      const hitPark = !hitBanner
+        ? parkRectsRef.current.find(
+            (p) => sx >= p.x && sx <= p.x + p.w && sy >= p.y && sy <= p.y + p.h
+          )
+        : undefined;
+      const hitRiverLbl =
+        !hitBanner && !hitPark && layers.rivers
+          ? hitTestRiverLabel(sx, sy, riverLabelRectsRef.current)
+          : undefined;
+      const hitRiverPoly =
+        !hitBanner && !hitPark && !hitRiverLbl && layers.rivers
+          ? hitTestRiverPolyline(
+              sx,
+              sy,
+              data.overlays.rivers,
+              boardToScreen,
+              camera.scale,
+              selectedRiverName
+            )
+          : null;
+      const hoverRiverName = hitRiverLbl?.name ?? hitRiverPoly ?? null;
+
+      // Hit-test meraviglie / centrali
+      let hoverWonder: WonderItem | null = null;
+      if (layers.wonders) {
+        for (const w of data.overlays.wonders) {
+          const [wx, wy] = boardToScreen(w.gx, w.gy);
+          if (Math.hypot(sx - wx, sy - wy) <= 11) {
+            hoverWonder = w;
+            break;
+          }
+        }
+      }
+      let hoverResource: string | null = null;
+      if (layers.resources) {
+        for (const rs of data.overlays.resources) {
+          const [rx, ry] = boardToScreen(rs.gx, rs.gy);
+          if (Math.hypot(sx - rx, sy - ry) <= 11) {
+            hoverResource = `${rs.name} · ${rs.typeLabel} (${rs.mw} MW)`;
+            break;
+          }
+        }
+      }
+
+      const [gx, gy] = screenToBoard(sx, sy);
+      const hex = pickHexAtBoard(gx, gy);
+      setHoverState({
+        sx,
+        sy,
+        hex,
+        hoverSllIdx: hitBanner ? hitBanner.sllIdx : null,
+        hoverParkIdx: hitPark ? hitPark.parkIdx : null,
+        hoverRiverName,
+        hoverWonder,
+        hoverResource,
+      });
+    };
+
+    const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      activePointersRef.current.delete(e.pointerId);
+      if (activePointersRef.current.size < 2) {
+        pinchRef.current = null;
+      }
+      if (activePointersRef.current.size === 0) {
+        dragRef.current.active = false;
+      }
+    };
+
+    const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      activePointersRef.current.delete(e.pointerId);
+      if (activePointersRef.current.size < 2) {
+        pinchRef.current = null;
+      }
+      const wasMoved = dragRef.current.moved;
+      dragRef.current.active = false;
+      if (wasMoved) return;
+
+      const rect = e.currentTarget.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      // Click su targa città -> Apre Vista Città di quel SLL!
+      const hitBanner = bannerRectsRef.current.find(
+        (b) => sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h
+      );
+      if (hitBanner) {
+        onSelectSll(hitBanner.sllIdx, true);
+        return;
+      }
+
+      // Click su badge parco -> Apre Vista Parco!
+      const hitPark = parkRectsRef.current.find(
+        (p) => sx >= p.x && sx <= p.x + p.w && sy >= p.y && sy <= p.y + p.h
+      );
+      if (hitPark) {
+        onSelectPark(hitPark.parkIdx);
+        return;
+      }
+
+      // Click su nome fiume o direttamente sull'alveo blu -> Apre Scheda Fiume ed evidenzia il corso!
+      if (layers.rivers) {
+        const hitRiver = hitTestRiverLabel(sx, sy, riverLabelRectsRef.current);
+        if (hitRiver) {
+          onSelectRiver(hitRiver.name);
+          return;
+        }
+        const hitRiverCourse = hitTestRiverPolyline(
+          sx,
+          sy,
+          data.overlays.rivers,
+          boardToScreen,
+          camera.scale,
+          selectedRiverName
+        );
+        if (hitRiverCourse) {
+          onSelectRiver(hitRiverCourse);
+          return;
+        }
+      }
+
+      const [gx, gy] = screenToBoard(sx, sy);
+      const hex = pickHexAtBoard(gx, gy);
+      if (hex && hex[HEX_IDX.KIND] === 4) {
+        onSelectHex(hex);
+      } else {
+        onSelectHex(null);
+      }
+    };
+
+    const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+      e.preventDefault();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const [beforeGx, beforeGy] = screenToBoard(sx, sy);
+
+      const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16;
+      const nextScale = Math.max(4.8, Math.min(48, camera.scale * factor));
+      const nextGx = beforeGx - (sx - size.w * 0.5) / nextScale;
+      const nextGy = beforeGy - (sy - size.h * 0.5) / nextScale;
+      onCameraChange(clampCamera({ gx: nextGx, gy: nextGy, scale: nextScale }));
+    };
+
+    const handleMinimapClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const mw = 210;
+      const mh = 122;
+      const ms = Math.min((mw - 12) / boardMaxX, (mh - 12) / boardMaxY);
+      const ox = (mw - boardMaxX * ms) * 0.5;
+      const oy = (mh - boardMaxY * ms) * 0.5;
+      const gx = (mx - ox) / ms;
+      const gy = (my - oy) / ms;
+      animateCameraTo({ ...camera, gx, gy });
+    };
+
+    // Contenuto Tooltip
+    const hoveredHex = hoverState?.hex;
+    const hoveredCom =
+      hoveredHex && hoveredHex[HEX_IDX.KIND] === 4
+        ? data.comuni[hoveredHex[HEX_IDX.COM_IDX]]
+        : null;
+    const hoveredSll =
+      hoveredHex && hoveredHex[HEX_IDX.KIND] === 4
+        ? data.slls[hoveredHex[HEX_IDX.SLL_IDX]]
+        : null;
+    const hoveredParkIdx =
+      hoveredHex &&
+      hoveredHex[HEX_IDX.KIND] === 4 &&
+      hoveredHex[HEX_IDX.PARK_IDX] !== undefined &&
+      hoveredHex[HEX_IDX.PARK_IDX]! >= 0
+        ? hoveredHex[HEX_IDX.PARK_IDX]!
+        : null;
+    const hoveredPark =
+      hoveredParkIdx !== null ? (data.parks ?? [])[hoveredParkIdx] ?? null : null;
+    const hoveredCtxReg =
+      hoveredHex && hoveredHex[HEX_IDX.KIND] === 3
+        ? data.contextRegions[hoveredHex[HEX_IDX.COM_IDX]] ?? "Oltre confine"
+        : null;
+
+    return (
+      <div ref={wrapRef} className="civ-canvas-wrap">
+        <canvas
+          ref={canvasRef}
+          className="civ-main-canvas"
+          style={{
+            touchAction: "none",
+            cursor: dragRef.current.active
+              ? "grabbing"
+              : (hoverState?.hoverSllIdx !== null &&
+                  hoverState?.hoverSllIdx !== undefined) ||
+                (hoverState?.hoverParkIdx !== null &&
+                  hoverState?.hoverParkIdx !== undefined) ||
+                (hoverState?.hoverRiverName !== null &&
+                  hoverState?.hoverRiverName !== undefined)
+              ? "pointer"
+              : hoveredHex && hoveredHex[HEX_IDX.KIND] === 4
+              ? "pointer"
+              : "grab",
+          }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          onPointerLeave={() => {
+            activePointersRef.current.clear();
+            pinchRef.current = null;
+            setHoverState(null);
+          }}
+          onWheel={handleWheel}
+          onDoubleClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const [gx, gy] = screenToBoard(
+              e.clientX - rect.left,
+              e.clientY - rect.top
+            );
+            animateCameraTo({ gx, gy, scale: camera.scale * 1.45 });
+          }}
+        />
+        <canvas ref={hoverCanvasRef} className="civ-hover-canvas" />
+
+        {/* MINIMAPPA IN BASSO A SINISTRA */}
+        <div className="civ-minimap-frame" title="Clicca per spostare la visuale">
+          <canvas
+            ref={miniRef}
+            width={210}
+            height={122}
+            onClick={handleMinimapClick}
+          />
+        </div>
+
+        {/* TOOLTIP ESAGONO IN STILE ITALIACIV */}
+        {hoverState &&
+          (hoverState.hoverRiverName ||
+            hoverState.hoverWonder ||
+            hoverState.hoverResource ||
+            (hoveredHex && hoveredHex[2] >= 3)) && (
+            <div
+              className="civ-hex-tooltip"
+              style={{
+                left: Math.min(hoverState.sx + 16, size.w - 280),
+                top: Math.max(12, hoverState.sy - 18),
+              }}
+            >
+              {hoverState.hoverRiverName && (() => {
+                const rp = getRiverProfile(hoverState.hoverRiverName);
+                return (
+                  <div className="tt-special" style={{ color: "#7ce4ff", marginBottom: "4px" }}>
+                    <div>
+                      🌊 {rp?.displayTitle ?? hoverState.hoverRiverName}
+                      {rp ? ` (${rp.lengthKm} km)` : ""} · Clicca per aprire la scheda
+                    </div>
+                    {rp && (
+                      <div
+                        style={{
+                          fontWeight: 400,
+                          fontSize: "11px",
+                          color: "#cfe7f6",
+                          marginTop: "2px",
+                        }}
+                      >
+                        {rp.source} → {rp.mouth}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+              {hoverState.hoverWonder && (
+                <div className="tt-special">
+                  <div>
+                    🏛 {hoverState.hoverWonder.name} ({hoverState.hoverWonder.year})
+                  </div>
+                  {(() => {
+                    const info = getWonderInfo(hoverState.hoverWonder.id);
+                    if (!info) return null;
+                    return (
+                      <div
+                        style={{
+                          fontWeight: 400,
+                          fontSize: "11px",
+                          color: "#ddd2b8",
+                          marginTop: "3px",
+                          lineHeight: 1.38,
+                        }}
+                      >
+                        {info.desc}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+              {hoverState.hoverResource && (
+                <div className="tt-special">⚡ {hoverState.hoverResource}</div>
+              )}
+              {hoveredHex && hoveredHex[HEX_IDX.KIND] === 4 && hoveredCom && (
+                <>
+                  {hoveredHex[HEX_IDX.PLACE_NAME] && (
+                    <div className="tt-frazione">
+                      <strong>{hoveredHex[HEX_IDX.PLACE_NAME]}</strong>
+                      <span>
+                        {PLACE_KIND_LABELS[hoveredHex[HEX_IDX.PLACE_KIND] ?? 5] ?? "Località"}
+                      </span>
+                    </div>
+                  )}
+                  <div className="tt-place">
+                    <strong>{hoveredCom.name}</strong> ({hoveredCom.sigla})
+                    {hoveredSll && (
+                      <span className="tt-sll">
+                        {" "}
+                        · SLL {hoveredSll.name}
+                        {!hoveredSll.isERLead
+                          ? ` (${hoveredSll.regLabel} · fuori ER)`
+                          : ""}
+                      </span>
+                    )}
+                  </div>
+                  <div className="tt-terrain">
+                    {BIOME_NAMES[hoveredHex[HEX_IDX.BIOME]]} · {RELIEF_NAMES[hoveredHex[HEX_IDX.RELIEF]]} ·{" "}
+                    {hoveredHex[HEX_IDX.ELEV]} m
+                  </div>
+                  {hoveredPark && (
+                    <div className="tt-park">
+                      🌲 {hoveredPark.shortName} ·{" "}
+                      {hoveredPark.kind === "nazionale"
+                        ? "Parco Nazionale"
+                        : hoveredPark.kind === "interregionale"
+                        ? "Parco Interregionale"
+                        : "Parco Regionale"}{" "}
+                      ({hoveredHex[HEX_IDX.PARK_SHARE] ?? 0}%)
+                    </div>
+                  )}
+                  {lensId !== "terrain" && (
+                    <div className="tt-metric">
+                      <span>{activeLens.name}:</span>
+                      <strong>
+                        {activeLens.format(
+                          Number(hoveredHex[activeLens.tupleIndex] ?? 0)
+                        )}
+                      </strong>
+                    </div>
+                  )}
+                  <div className="tt-pop-sub">
+                    ≈ {(hoveredHex[HEX_IDX.POP] ?? 0).toLocaleString("it-IT")} residenti · Clicca per aprire Comune
+                  </div>
+                </>
+              )}
+              {hoveredHex && hoveredHex[HEX_IDX.KIND] === 3 && (
+                <>
+                  <div className="tt-place">
+                    <strong>{hoveredCtxReg}</strong>{" "}
+                    <span className="tt-sll">(contesto fuori regione)</span>
+                  </div>
+                  <div className="tt-terrain">
+                    {BIOME_NAMES[hoveredHex[HEX_IDX.BIOME]]} · {RELIEF_NAMES[hoveredHex[HEX_IDX.RELIEF]]} ·{" "}
+                    {hoveredHex[HEX_IDX.ELEV]} m
+                  </div>
+                  {hoveredPark && (
+                    <div className="tt-park">
+                      🌲 {hoveredPark.shortName} ·{" "}
+                      {hoveredPark.kind === "nazionale"
+                        ? "Parco Nazionale"
+                        : hoveredPark.kind === "interregionale"
+                        ? "Parco Interregionale"
+                        : "Parco Regionale"}{" "}
+                      ({hoveredHex[HEX_IDX.PARK_SHARE] ?? 0}%)
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+      </div>
+    );
+  }
+);
