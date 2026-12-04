@@ -94,6 +94,46 @@ def main() -> int:
         assert bobj.get("areaErKm2", 0) > 0, f"Area non valida per bacino: {bname}"
         assert bobj["elevMin"] <= bobj["elevMax"], f"Altitudini non valide per bacino: {bname}"
 
+    # Regressioni idrografiche (omonimia Samoggia in Romagna + continuità Parma Langhirano->Porporano)
+    parma_com_names = {comuni[i]["name"] for i in river_comuni["Parma"]}
+    assert {"Langhirano", "Parma"}.issubset(parma_com_names), (
+        f"Tracciato Parma incompleto, comuni trovati: {sorted(parma_com_names)}"
+    )
+    sam_provs = {comuni[i]["sigla"] for i in river_comuni["Samoggia"]}
+    assert not (sam_provs & {"RA", "FC", "RN"}), (
+        f"Rilevato omonimo Samoggia in Romagna ({sam_provs})!"
+    )
+
+    rivers_geo = BASE_DIR / "data_raw" / "civ" / "er_rivers.geojson"
+    basins_geo = BASE_DIR / "data_raw" / "civ" / "er_river_basins.geojson"
+    if rivers_geo.exists() and basins_geo.exists():
+        import geopandas as gpd
+        rg = gpd.read_file(rivers_geo).to_crs("EPSG:32632")
+        bg = gpd.read_file(basins_geo).to_crs("EPSG:32632")
+        bmap = dict(zip(bg["name"], bg.geometry))
+        for rrow in rg.itertuples(index=False):
+            bpoly = bmap.get(rrow.name)
+            if bpoly is not None:
+                assert rrow.geometry.distance(bpoly) <= 3500.0, (
+                    f"Segmento fuori bacino per {rrow.name}"
+                )
+        sam_wgs = rg[rg["name"] == "Samoggia"].to_crs("EPSG:4326")
+        assert not sam_wgs.empty and float(sam_wgs.total_bounds[2]) <= 11.45, (
+            f"Samoggia supera lon 11.45: {sam_wgs.total_bounds}"
+        )
+        par_utm = rg[rg["name"] == "Parma"]
+        par_wgs = par_utm.to_crs("EPSG:4326")
+        assert float(par_wgs.total_bounds[1]) <= 44.50 and float(par_wgs.total_bounds[3]) >= 44.90, (
+            f"Estensione Parma insufficiente: {par_wgs.total_bounds}"
+        )
+        p_geoms = list(par_utm.geometry)
+        if len(p_geoms) > 1:
+            p_max_gap = max(
+                min(p_geoms[i].distance(p_geoms[j]) for j in range(len(p_geoms)) if j != i)
+                for i in range(len(p_geoms))
+            )
+            assert p_max_gap < 2000.0, f"Discontinuità Parma {p_max_gap:.0f} m >= 2000 m"
+
     local_cnt = sum(1 for c in comuni if (c.get("coatUrl") or "").startswith("./coats/"))
     print(
         f"[OK] Validazione superata: {len(comuni)} comuni ({local_cnt} stemmi locali, "
