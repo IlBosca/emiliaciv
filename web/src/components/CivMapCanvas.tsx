@@ -103,6 +103,27 @@ function specShortGlyph(specTitle: string): string {
   return "★";
 }
 
+const WONDER_BOARD_OFFSETS: Record<string, [number, number]> = {
+  unesco_bo: [-1.11, 0.50], // Costa Saragozza (bordo urbano SO di Bologna, salita San Luca)
+  unesco_mo: [0, 0],        // Centro urbano di Modena
+  unesco_fe: [0, 0],        // Ferrara Centro
+  unesco_ra: [0, 0],        // Centro Urbano di Ravenna
+  unesco_gessi: [0, 0],     // Appennino / Gessi
+};
+
+const WONDER_SHORT_LABELS: Record<string, string> = {
+  unesco_bo: "★ Portici di San Luca",
+  unesco_ra: "★ San Vitale",
+  unesco_mo: "★ Duomo e Ghirlandina",
+  unesco_fe: "★ Castello Estense",
+  unesco_gessi: "★ Grotte e Gessi",
+};
+
+function getWonderBoardPos(w: WonderItem): [number, number] {
+  const [dx, dy] = WONDER_BOARD_OFFSETS[w.id] ?? [0, 0];
+  return [w.gx + dx, w.gy + dy];
+}
+
 interface BannerRect {
   sllIdx: number;
   x: number;
@@ -1708,13 +1729,61 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         }
       }
 
-      // 10. Meraviglie (UNESCO & Parchi), Porti/Aeroporti, Risorse Energetiche
+      // 10. Meraviglie (UNESCO 2.5D uniche stile Civilization & Parchi), Porti/Aeroporti, Risorse Energetiche
       if (layers.wonders) {
+        const wSize = Math.max(38, Math.min(92, R * 3.85));
         for (const w of data.overlays.wonders) {
-          const [sx, sy] = boardToScreen(w.gx, w.gy);
           if (w.kind === "unesco") {
-            ctx.drawImage(artAtlas.sprites.wonderArch, sx - 13, sy - 14, 26, 26);
+            const [wgx, wgy] = getWonderBoardPos(w);
+            const [sx, sy] = boardToScreen(wgx, wgy);
+            if (
+              sx < -wSize ||
+              sx > size.w + wSize ||
+              sy < -wSize ||
+              sy > size.h + wSize
+            ) {
+              continue;
+            }
+            const sprite =
+              artAtlas.sprites.wonders[w.id] ?? artAtlas.sprites.wonderArch;
+            ctx.save();
+            if (!isTerrain) {
+              ctx.globalAlpha = 0.88;
+            }
+            ctx.drawImage(
+              sprite,
+              sx - wSize * 0.5,
+              sy - wSize * 0.64,
+              wSize,
+              wSize
+            );
+            ctx.restore();
+
+            if (R >= 10.5) {
+              const shortLbl = WONDER_SHORT_LABELS[w.id] ?? `★ ${w.city}`;
+              ctx.save();
+              ctx.font = "700 10px Inter, sans-serif";
+              const tw = ctx.measureText(shortLbl).width;
+              const pw = tw + 12;
+              const ph = 16;
+              const px = sx - pw * 0.5;
+              const py = sy + wSize * 0.14;
+              ctx.fillStyle = "rgba(14, 22, 34, 0.88)";
+              ctx.strokeStyle = "rgba(244, 205, 104, 0.88)";
+              ctx.lineWidth = 1.1;
+              ctx.beginPath();
+              ctx.roundRect(px, py, pw, ph, 8);
+              ctx.fill();
+              ctx.stroke();
+
+              ctx.fillStyle = "#ffe9a8";
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText(shortLbl, sx, py + ph * 0.5 + 0.4);
+              ctx.restore();
+            }
           } else {
+            const [sx, sy] = boardToScreen(w.gx, w.gy);
             ctx.save();
             ctx.beginPath();
             ctx.arc(sx, sy, 9.5, 0, Math.PI * 2);
@@ -1789,6 +1858,23 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
 
       // 12. TARGHE CITTÀ (CITY BANNERS) IN PURO STILE CIVILIZATION VI!
       const placedBanners: BannerRect[] = [];
+      const wonderScreenBoxes = layers.wonders
+        ? (() => {
+            const wSize = Math.max(38, Math.min(92, R * 3.85));
+            return data.overlays.wonders
+              .filter((w) => w.kind === "unesco")
+              .map((w) => {
+                const [wgx, wgy] = getWonderBoardPos(w);
+                const [wx, wy] = boardToScreen(wgx, wgy);
+                return {
+                  x0: wx - wSize * 0.44,
+                  y0: wy - wSize * 0.62,
+                  x1: wx + wSize * 0.44,
+                  y1: wy + wSize * 0.28,
+                };
+              });
+          })()
+        : [];
       const minPopForZoom =
         R >= 14 ? 0 : R >= 9.5 ? 32_000 : R >= 7.2 ? 95_000 : 165_000;
 
@@ -1822,7 +1908,19 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         const bw = Math.max(126, nameW + 78);
         const bh = 23;
         const bx = sx - bw * 0.5;
-        const by = sy - R * 0.55 - bh;
+        let by = sy - R * 0.55 - bh;
+
+        // Solleva la targa sopra l'eventuale monumento UNESCO così il monumento resta al centro città e visibile
+        for (const wb of wonderScreenBoxes) {
+          if (
+            bx < wb.x1 &&
+            bx + bw > wb.x0 &&
+            by < wb.y1 &&
+            by + bh > wb.y0
+          ) {
+            by = Math.min(by, wb.y0 - bh - 5);
+          }
+        }
 
         // Controllo anti-sovrapposizione targhe
         const overlaps =
@@ -2150,12 +2248,24 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
 
       // 13. Etichette Comuni allo zoom ravvicinato (R >= 22) quando non già in Vista Comune
       if (R >= 22 && selectedComuneIdx === null) {
+        const wonderBoxes = layers.wonders
+          ? data.overlays.wonders
+              .filter((w) => w.kind === "unesco")
+              .map((w) => {
+                const [wgx, wgy] = getWonderBoardPos(w);
+                return boardToScreen(wgx, wgy);
+              })
+          : [];
         ctx.font = "500 10px Inter, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         for (const com of data.comuni) {
           const [sx, sy] = boardToScreen(com.gx, com.gy);
           if (sx < 0 || sx > size.w || sy < 0 || sy > size.h) continue;
+          const nearWonder = wonderBoxes.some(
+            ([wx, wy]) => Math.abs(sx - wx) < 58 && Math.abs(sy - wy) < 46
+          );
+          if (nearWonder) continue;
           ctx.fillStyle = "rgba(10, 15, 24, 0.75)";
           ctx.fillText(com.name, sx + 1, sy + 1);
           ctx.fillStyle = "rgba(232, 220, 192, 0.86)";
@@ -2287,13 +2397,30 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           hctx.restore();
         }
       }
+
+      if (hoverState?.hoverWonder && hoverState.hoverWonder.kind === "unesco" && layers.wonders) {
+        const [wgx, wgy] = getWonderBoardPos(hoverState.hoverWonder);
+        const [wx, wy] = boardToScreen(wgx, wgy);
+        const wSize = Math.max(38, Math.min(92, R * 3.85));
+        hctx.save();
+        hctx.strokeStyle = "rgba(255, 224, 114, 0.92)";
+        hctx.shadowColor = "rgba(255, 214, 96, 0.78)";
+        hctx.shadowBlur = 10;
+        hctx.lineWidth = 2.4;
+        hctx.beginPath();
+        hctx.ellipse(wx, wy + wSize * 0.04, wSize * 0.36, wSize * 0.16, 0, 0, Math.PI * 2);
+        hctx.stroke();
+        hctx.restore();
+      }
     }, [
       boardToScreen,
       camera,
       data.overlays.rivers,
       hoverState?.hex,
       hoverState?.hoverRiverName,
+      hoverState?.hoverWonder,
       layers.rivers,
+      layers.wonders,
       selectedRiverName,
       size.h,
       size.w,
@@ -2482,9 +2609,14 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       // Hit-test meraviglie / centrali
       let hoverWonder: WonderItem | null = null;
       if (layers.wonders) {
+        const wSize = Math.max(38, Math.min(92, camera.scale * 3.85));
+        const hitRadius = Math.max(17, Math.min(36, camera.scale * 1.55));
         for (const w of data.overlays.wonders) {
-          const [wx, wy] = boardToScreen(w.gx, w.gy);
-          if (Math.hypot(sx - wx, sy - wy) <= 11) {
+          const [wgx, wgy] =
+            w.kind === "unesco" ? getWonderBoardPos(w) : [w.gx, w.gy];
+          const [wx, wy] = boardToScreen(wgx, wgy);
+          const cyOff = w.kind === "unesco" ? -wSize * 0.14 : 0;
+          if (Math.hypot(sx - wx, sy - (wy + cyOff)) <= hitRadius) {
             hoverWonder = w;
             break;
           }

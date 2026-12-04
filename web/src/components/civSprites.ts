@@ -1,5 +1,6 @@
 // Atlante procedurale 2D Civilization / ItaliaCiv:
 // genera una sola volta texture tileabili world-space e sprite 2.5D ad alta definizione (160x160).
+import { createWonderSprites } from "./civWonderSprites";
 
 export interface CivSpriteSet {
   broadleaf: HTMLCanvasElement[];
@@ -23,6 +24,7 @@ export interface CivSpriteSet {
   landmarkBorgoPlain: HTMLCanvasElement[];
   landmarkBorgoStone: HTMLCanvasElement[];
   wonderArch: HTMLCanvasElement;
+  wonders: Record<string, HTMLCanvasElement>;
 }
 
 export interface CivArtAtlas {
@@ -2099,6 +2101,7 @@ export function createCivArtAtlas(): CivArtAtlas {
         buildLandmarkBorgo(2802, "stone"),
       ],
       wonderArch: buildWonderArchSprite(),
+      wonders: createWonderSprites(),
     },
   };
 }
