@@ -4,34 +4,175 @@ export interface WikiEntry {
   wikiLabel?: string;
 }
 
+export interface WonderDetail extends WikiEntry {
+  shortTitle: string;
+  category: "Patrimonio Culturale" | "Patrimonio Naturale";
+  unescoId: number;
+  unescoCriteria: string;
+  era: string;
+  keyMetricLabel: string;
+  keyMetricValue: string;
+  keyMetricSub: string;
+  history: string[];
+  highlights: { title: string; detail: string }[];
+  quote: string;
+  officialUrl: string;
+  officialLabel: string;
+  unescoUrl: string;
+  relatedComuni: string[];
+  relatedParkIds?: string[];
+}
+
 /**
  * Siti Patrimonio UNESCO dell'Emilia-Romagna (5 siti ufficiali).
  */
-export const WONDERS_CATALOG: Record<string, WikiEntry> = {
+export const WONDERS_CATALOG: Record<string, WonderDetail> = {
   unesco_bo: {
+    shortTitle: "Portici di Bologna",
+    category: "Patrimonio Culturale",
+    unescoId: 1650,
+    unescoCriteria: "Criterio (iv)",
+    era: "XI – XX secolo",
+    keyMetricLabel: "ESTENSIONE",
+    keyMetricValue: "62 km",
+    keyMetricSub: "di cui ~40 km nel centro storico",
     desc: "Rete storica di circa 62 km di portici urbani (quasi 40 km nel centro storico, oltre al portico di San Luca lungo 3,8 km), simbolo architettonico e spazio pubblico di Bologna dal Basso Medioevo (Patrimonio UNESCO dal 2021).",
+    history: [
+      "I portici bolognesi nacquero nell'Alto Medioevo come ampliamento spontaneo delle abitazioni private — gli sporti in legno costruiti sopra le botteghe per accogliere studenti e artigiani attirati dallo Studium fondato nel 1088.",
+      "Con lo statuto comunale del 1288 la città rese obbligatoria l'altezza minima di 7 piedi bolognesi (~2,66 m) affinché vi potesse passare un uomo a cavallo: un accordo unico tra diritto pubblico e proprietà privata che fece dei portici spazi coperti aperti a tutti.",
+      "Tra XVII e XVIII secolo fu eretto il tratto più scenografico: il Portico di San Luca (3.796 metri e 666 arcate), che unisce la città al Santuario sul Colle della Guardia come grande percorso processionale barocco."
+    ],
+    highlights: [
+      { title: "Portico di San Luca", detail: "Il portico più lungo del mondo: 666 archi per 3,8 km fino alla basilica sul colle." },
+      { title: "Portici lignei di Corte Isolani", detail: "Rare travature medievali in quercia alte oltre nove metri in Strada Maggiore." },
+      { title: "Pavaglione e Archiginnasio", detail: "Elegante galleria cinquecentesca attorno all'antica sede dell'Università di Bologna." },
+      { title: "Portico della Certosa", detail: "Braccio monumentale neoclassico verso il cimitero e i quartieri occidentali." }
+    ],
+    quote: "«A Bologna la strada entra dentro le case e le case si offrono riparate alla vita della città.»",
     wikiUrl: "https://it.wikipedia.org/wiki/Portici_di_Bologna",
     wikiLabel: "Portici di Bologna",
+    officialUrl: "https://portici.comune.bologna.it/",
+    officialLabel: "Portale Portici di Bologna",
+    unescoUrl: "https://whc.unesco.org/en/list/1650/",
+    relatedComuni: ["Bologna"],
   },
   unesco_ra: {
+    shortTitle: "Monumenti di Ravenna",
+    category: "Patrimonio Culturale",
+    unescoId: 788,
+    unescoCriteria: "Criteri (i)(ii)(iii)(iv)",
+    era: "V – VI secolo d.C.",
+    keyMetricLabel: "EDIFICI UNESCO",
+    keyMetricValue: "8 monumenti",
+    keyMetricSub: "arte paleocristiana e bizantina",
     desc: "Otto edifici monumentali del V e VI secolo (tra cui San Vitale, il Mausoleo di Galla Placidia, i Battisteri e Sant'Apollinare), celebri nel mondo per i mosaici tardo-antichi e bizantini (Patrimonio UNESCO dal 1996).",
+    history: [
+      "Nel 402 d.C. l'imperatore Onorio trasferì la capitale dell'Impero Romano d'Occidente da Milano a Ravenna, protetta dalle lagune e collegata al Mediterraneo dal porto militare di Classe.",
+      "Prima sotto la reggenza di Galla Placidia, poi con il re ostrogoto Teodorico e infine con la riconquista bizantina di Giustiniano (540 d.C.), la città divenne il crocevia tra tradizione romana e iconografia greco-orientale.",
+      "L'esterno sobrio in sottili laterizi locali racchiude pareti interamente rivestite di tessere vitree e foglia d'oro, conservando il più straordinario ciclo musivo dell'Europa tardo-antica."
+    ],
+    highlights: [
+      { title: "Basilica di San Vitale", detail: "Capolavoro ottagonale giustinianeo con i celebri pannelli imperiali di Giustiniano e Teodora." },
+      { title: "Mausoleo di Galla Placidia", detail: "Scrigno cruciforme del V secolo celebre per la volta stellata in lapislazzuli e oro." },
+      { title: "Sant'Apollinare Nuovo e in Classe", detail: "Processioni dei martiri, cortei di vergini e abside pastorale tra pinete e mare." },
+      { title: "Battistero Neoniano e degli Ariani", detail: "Due cupole gemelle che raccontano il dialogo cristiano tra età imperiale e Teodorico." }
+    ],
+    quote: "«Sotto la scorza umile del mattone, Ravenna custodisce cieli d'oro e luce mediterranea.»",
     wikiUrl: "https://it.wikipedia.org/wiki/Monumenti_paleocristiani_di_Ravenna",
     wikiLabel: "Monumenti paleocristiani di Ravenna",
+    officialUrl: "https://www.ravennamosaici.it/",
+    officialLabel: "Ravenna Mosaici",
+    unescoUrl: "https://whc.unesco.org/en/list/788/",
+    relatedComuni: ["Ravenna"],
   },
   unesco_mo: {
+    shortTitle: "Duomo e Ghirlandina",
+    category: "Patrimonio Culturale",
+    unescoId: 827,
+    unescoCriteria: "Criteri (i)(ii)(iii)(iv)",
+    era: "XI – XIV secolo",
+    keyMetricLabel: "TORRE CIVICA",
+    keyMetricValue: "89,3 m",
+    keyMetricSub: "Ghirlandina con guglia ottagonale",
     desc: "Capolavoro dell'architettura romanica fondato nel 1099 dall'architetto Lanfranco e scolpito da Wiligelmo, insieme alla torre civica Ghirlandina (89 m) e a Piazza Grande (Patrimonio UNESCO dal 1997).",
+    history: [
+      "Nel 1099 la cittadinanza di Modena decise di riedificare la cattedrale sopra la tomba del patrono San Geminiano, affidando il cantiere all'architetto Lanfranco e le sculture al maestro Wiligelmo — caso rarissimo in cui due artisti medievali sono celebrati per nome sulle lapidi.",
+      "La facciata in marmo bianco e pietra d'Istria di recupero romano fonde architettura e racconto popolare: le lastre della Genesi lungo i portali mostrano una forza espressiva che inaugurò il Romanico padano.",
+      "Accanto al fianco orientale s'innalza la Ghirlandina, torre campanaria e simbolo civico completata nel 1319 da Arrigo da Campione con la slanciata guglia ottagonale circondata dalle due balaustre a ghirlanda."
+    ],
+    highlights: [
+      { title: "Rilievi di Wiligelmo", detail: "Le quattro grandi lastre della Genesi e i leoni stilofori dei portali." },
+      { title: "Torre Ghirlandina", detail: "89,3 metri di marmo chiaro a guardia della Pianura Padana e del Secchia." },
+      { title: "Piazza Grande e Pietra Ringadora", detail: "Cuore civico dove il libero Comune proclamava decreti, mercati e sentenze." },
+      { title: "Pontile e Porta della Pescheria", detail: "Sculture dei Maestri Campionesi e l'antico ciclo arturiano inciso sul portale nord." }
+    ],
+    quote: "«Tra i marmi risplende il tuo onore, o Lanfranco; e per le tue sculture oggi splende la fama di Wiligelmo.»",
     wikiUrl: "https://it.wikipedia.org/wiki/Duomo_di_Modena",
     wikiLabel: "Duomo, Ghirlandina e Piazza Grande",
+    officialUrl: "https://duomodimodena.it/",
+    officialLabel: "Sito Ufficiale Duomo di Modena",
+    unescoUrl: "https://whc.unesco.org/en/list/827/",
+    relatedComuni: ["Modena"],
   },
   unesco_fe: {
+    shortTitle: "Ferrara e Delta del Po",
+    category: "Patrimonio Culturale",
+    unescoId: 733,
+    unescoCriteria: "Criteri (ii)(iii)(iv)(v)(vi)",
+    era: "XIV – XVI secolo",
+    keyMetricLabel: "ADDIZIONE ERCULEA",
+    keyMetricValue: "1492",
+    keyMetricSub: "primo piano urbanistico moderno",
     desc: "Capitale estense e prima città moderna d'Europa grazie all'Addizione Erculea di Biagio Rossetti (fine XV sec.), inscritta all'UNESCO nel 1995 insieme al paesaggio culturale del Delta del Po.",
+    history: [
+      "Intorno al Castello Estense — fortezza a quattro torri circondata dal fossato d'acqua eretta nel 1385 dopo una rivolta popolare — la signoria degli Este trasformò Ferrara in una delle corti più raffinate del Rinascimento italiano.",
+      "Nel 1492 il duca Ercole I affidò a Biagio Rossetti l'ampliamento settentrionale della città: l'Addizione Erculea introdusse vie rettilinee, assi prospettici e il Quadrivio degli Angeli con il celebre Palazzo dei Diamanti.",
+      "Nel 1999 l'UNESCO estese il riconoscimento alle Delizie Estensi (come Mesola, Belriguardo e Pomposa) e al paesaggio anfibio del Delta del Po, plasmato nei secoli da argini, valli salmastre e bonifiche."
+    ],
+    highlights: [
+      { title: "Castello Estense", detail: "Simbolo cittadino circondato dal fossato, con ponti levatoi e sale affrescate." },
+      { title: "Palazzo dei Diamanti e Via degli Angeli", detail: "Cuore prospettico dell'Addizione Erculea con 8.500 bugne in marmo rosa." },
+      { title: "Mura e Palazzo Schifanoia", detail: "Ciclo astrologico dei Mesi dipinto da Cosmè Tura e Francesco del Cossa." },
+      { title: "Delta del Po e Delizie Estensi", detail: "Residenze di corte tra Comacchio, Mesola e gli antichi rami del Grande Fiume." }
+    ],
+    quote: "«Prima città moderna d'Europa, nata dal dialogo tra prospettiva rinascimentale, mattoni e acque del Po.»",
     wikiUrl: "https://it.wikipedia.org/wiki/Ferrara,_citt%C3%A0_del_Rinascimento,_e_il_suo_Delta_del_Po",
     wikiLabel: "Ferrara e il Delta del Po",
+    officialUrl: "https://www.castelloestense.it/it",
+    officialLabel: "Castello Estense (Sito Ufficiale)",
+    unescoUrl: "https://whc.unesco.org/en/list/733/",
+    relatedComuni: ["Ferrara", "Comacchio"],
+    relatedParkIds: ["pr_delta_po"],
   },
   unesco_gessi: {
+    shortTitle: "Grotte e Gessi Appennino",
+    category: "Patrimonio Naturale",
+    unescoId: 1692,
+    unescoCriteria: "Criterio (viii)",
+    era: "Messiniano (~6 mln anni fa) e Triassico",
+    keyMetricLabel: "GROTTE CATALOGATE",
+    keyMetricValue: "> 900",
+    keyMetricSub: "oltre 100 km di gallerie nei gessi",
     desc: "Sito naturale seriale UNESCO dal 2023 che tutela gli straordinari fenomeni carsici nelle evaporiti gessose dell'Appennino settentrionale, tra i Gessi Triassici reggiani, i Gessi Bolognesi e la Vena del Gesso Romagnola.",
+    history: [
+      "Circa sei milioni di anni fa, durante la crisi di salinità del Messiniano, il prosciugamento ciclico del bacino mediterraneo depositò spessi banchi di cristalli di selenite che l'orogenesi appenninica sollevò poi in spettacolari dorsali argentee.",
+      "Sciogliendosi dieci volte più velocemente del calcare, il gesso ha generato in tempi geologicamente brevi doline, inghiottitoi, risorgive e oltre novecento grotte esplorate dagli speleologi sin dai primi studi naturalistici di Luigi Fantini e Ulisse Aldrovandi.",
+      "Nell'Appennino reggiano affiorano inoltre i rarissimi Gessi Triassici (~200 milioni di anni fa) con l'alta valle del Secchia e le sorgenti salse di Poiano, rendendo il sito seriale il riferimento mondiale per il carsismo evaporitico."
+    ],
+    highlights: [
+      { title: "Vena del Gesso Romagnola", detail: "Dorsale argentea continua di 25 km tra Imola, Brisighella e la Grotta Tanaccia." },
+      { title: "Gessi Bolognesi e Grotta della Spipola", detail: "Il più esteso sistema ipogeo nei gessi d'Europa, alle porte di Bologna." },
+      { title: "Gessi Triassici e Fonti di Poiano", detail: "Affioramenti antichi nell'alta Val Secchia con la maggiore risorgiva salina regionale." },
+      { title: "Monte Mauro e Ripa della Moia", detail: "Falesie di cristalli di selenite geminati a coda di rondine e fauna cavernicola endemica." }
+    ],
+    quote: "«Mari fossili trasformati in cristalli di selenite che l'acqua scolpisce più in fretta di ogni altra roccia.»",
     wikiUrl: "https://it.wikipedia.org/wiki/Carsismo_e_grotte_evaporitiche_dell%27Appennino_settentrionale",
     wikiLabel: "Carsismo e grotte evaporitiche",
+    officialUrl: "https://www.parchiromagna.it/",
+    officialLabel: "Parchi e Riserve della Romagna",
+    unescoUrl: "https://whc.unesco.org/en/list/1692/",
+    relatedComuni: ["Castelnovo ne' Monti", "Brisighella", "San Lazzaro di Savena"],
+    relatedParkIds: ["pr_vena_gesso", "pr_gessi_bo", "pn_appennino"],
   },
 };
 
@@ -288,7 +429,7 @@ const COMUNE_WIKI_DISAMBIGUATION: Record<string, string> = {
   "bellaria-igea marina": "Bellaria-Igea_Marina",
 };
 
-export function getWonderInfo(id: string): WikiEntry | null {
+export function getWonderInfo(id: string): WonderDetail | null {
   return WONDERS_CATALOG[id] ?? null;
 }
 

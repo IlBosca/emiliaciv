@@ -13,6 +13,7 @@ import { ParkView } from "./sidebar/ParkView";
 import { RegionView } from "./sidebar/RegionView";
 import { RiverView } from "./sidebar/RiverView";
 import { SllCityView } from "./sidebar/SllCityView";
+import { WonderView } from "./sidebar/WonderView";
 
 export interface SidebarProps {
   data: EmiliaCivData;
@@ -20,11 +21,13 @@ export interface SidebarProps {
   selectedComuneIdx: number | null;
   selectedParkIdx: number | null;
   selectedRiverName: string | null;
+  selectedWonderId: string | null;
   showRiverBasin: boolean;
   isOrographyLens: boolean;
   selectedHexKey: string | null;
   parkReturnTo?: { label: string; onBack: () => void } | null;
   riverReturnTo?: { label: string; onBack: () => void } | null;
+  wonderReturnTo?: { label: string; onBack: () => void } | null;
   onToggleRiverBasin: () => void;
   onSwitchToOrography: () => void;
   onSelectRegion: () => void;
@@ -32,6 +35,7 @@ export interface SidebarProps {
   onSelectComune: (comIdx: number) => void;
   onSelectPark: (parkIdx: number, returnTo?: { label: string; onBack: () => void }) => void;
   onSelectRiver: (riverName: string, returnTo?: { label: string; onBack: () => void }) => void;
+  onSelectWonder: (wonderId: string, returnTo?: { label: string; onBack: () => void }) => void;
   onSelectHexCoords: (col: number, row: number) => void;
   onClose: () => void;
 }
@@ -42,11 +46,13 @@ export function CityAndRegionSidebar({
   selectedComuneIdx,
   selectedParkIdx,
   selectedRiverName,
+  selectedWonderId,
   showRiverBasin,
   isOrographyLens,
   selectedHexKey,
   parkReturnTo,
   riverReturnTo,
+  wonderReturnTo,
   onToggleRiverBasin,
   onSwitchToOrography,
   onSelectRegion,
@@ -54,6 +60,7 @@ export function CityAndRegionSidebar({
   onSelectComune,
   onSelectPark,
   onSelectRiver,
+  onSelectWonder,
   onSelectHexCoords,
   onClose,
 }: SidebarProps) {
@@ -61,7 +68,7 @@ export function CityAndRegionSidebar({
 
   useEffect(() => {
     sidebarRef.current?.scrollTo({ top: 0 });
-  }, [selectedParkIdx, selectedRiverName, selectedComuneIdx, selectedSllIdx]);
+  }, [selectedWonderId, selectedParkIdx, selectedRiverName, selectedComuneIdx, selectedSllIdx]);
 
   const erLeadSlls = useMemo(
     () => data.slls.filter((s) => s.isERLead),
@@ -74,6 +81,10 @@ export function CityAndRegionSidebar({
 
   const activePark: ParkRow | null =
     selectedParkIdx !== null ? (data.parks ?? [])[selectedParkIdx] ?? null : null;
+  const activeWonder =
+    selectedWonderId !== null
+      ? data.overlays.wonders.find((w) => w.id === selectedWonderId) ?? null
+      : null;
   const activeCom: ComuneRow | null =
     selectedComuneIdx !== null ? data.comuni[selectedComuneIdx] ?? null : null;
   const city: SllCity | null =
@@ -166,6 +177,22 @@ export function CityAndRegionSidebar({
       .filter((c): c is ComuneRow => Boolean(c))
       .sort((a, b) => b.pop - a.pop);
   }, [data.comuni, data.hexes, data.overlays.riverComuni, data.overlays.rivers, selectedRiverName]);
+
+  if (activeWonder) {
+    return (
+      <WonderView
+        sidebarRef={sidebarRef}
+        data={data}
+        activeWonder={activeWonder}
+        wonderReturnTo={wonderReturnTo}
+        onSelectRegion={onSelectRegion}
+        onSelectComune={onSelectComune}
+        onSelectPark={onSelectPark}
+        onSelectWonder={onSelectWonder}
+        onClose={onClose}
+      />
+    );
+  }
 
   if (activePark) {
     return (

@@ -85,6 +85,7 @@ interface AdvisorsPanelProps {
   onSelectSll: (sllIdx: number) => void;
   onSelectComune: (comIdx: number) => void;
   onSelectRiver: (riverName: string) => void;
+  onSelectWonder: (wonderId: string) => void;
   onFlyToGrid: (gx: number, gy: number, scale?: number) => void;
   onClose: () => void;
 }
@@ -97,6 +98,7 @@ export function AdvisorsPanel({
   onSelectSll,
   onSelectComune,
   onSelectRiver,
+  onSelectWonder,
   onFlyToGrid,
   onClose,
 }: AdvisorsPanelProps) {
@@ -578,7 +580,10 @@ export function AdvisorsPanel({
                     <button
                       type="button"
                       className="civ-wonder-fly"
-                      onClick={() => onFlyToGrid(w.gx, w.gy, 18)}
+                      onClick={() => {
+                        onSelectWonder(w.id);
+                        onClose();
+                      }}
                     >
                       <strong>
                         {w.kind === "unesco" ? "🏛 " : "🌲 "}
@@ -592,9 +597,12 @@ export function AdvisorsPanel({
                     <div className="civ-wonder-foot">
                       <button
                         type="button"
-                        onClick={() => onFlyToGrid(w.gx, w.gy, 18)}
+                        onClick={() => {
+                          onSelectWonder(w.id);
+                          onClose();
+                        }}
                       >
-                        Mostra sulla mappa →
+                        Apri scheda Meraviglia →
                       </button>
                       {wInfo && (
                         <a

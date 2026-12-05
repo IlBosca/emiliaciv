@@ -9,6 +9,7 @@ import {
   type CameraState,
   CivMapCanvas,
   type CivMapHandle,
+  getWonderBoardPos,
   hexToBoard,
 } from "./components/CivMapCanvas";
 import { CivTip } from "./components/CivTooltip";
@@ -24,6 +25,7 @@ import {
   fmtCompact,
 } from "./civTypes";
 import { RIVERS_CATALOG, getRiverProfile } from "./data/riversCatalog";
+import { getWonderInfo } from "./data/wikiCatalog";
 
 const LENS_CATEGORIES: LensCategory[] = [
   "Mappa di base",
@@ -45,6 +47,7 @@ function parseInitialHash() {
   const comCode = p.get("com");
   const parkId = p.get("park");
   const riverName = p.get("river");
+  const wonderId = p.get("wonder");
   const cityView = p.get("view") === "city";
   const atRaw = p.get("at");
   let cam: CameraState | null = null;
@@ -54,7 +57,7 @@ function parseInitialHash() {
       cam = { gx: parts[0], gy: parts[1], scale: parts[2] };
     }
   }
-  return { lens, cityCode, comCode, parkId, riverName, cityView, cam };
+  return { lens, cityCode, comCode, parkId, riverName, wonderId, cityView, cam };
 }
 
 export default function App() {
@@ -98,6 +101,11 @@ export default function App() {
     label: string;
     onBack: () => void;
   } | null>(null);
+  const [selectedWonderId, setSelectedWonderId] = useState<string | null>(null);
+  const [wonderReturnTo, setWonderReturnTo] = useState<{
+    label: string;
+    onBack: () => void;
+  } | null>(null);
   const [selectedHexKey, setSelectedHexKey] = useState<string | null>(null);
   const [rightSidebarOpen, setRightSidebarOpen] = useState<boolean>(true);
 
@@ -138,7 +146,19 @@ export default function App() {
             scale: sc,
           });
         }
-        if (initHash.riverName) {
+        if (initHash.wonderId) {
+          const wObj = d.overlays.wonders.find((w) => w.id === initHash.wonderId);
+          if (wObj) {
+            setSelectedWonderId(wObj.id);
+            setLayers((prev) => ({ ...prev, wonders: true }));
+            setCityView(false);
+            setRightSidebarOpen(true);
+            if (!initHash.cam) {
+              const [wgx, wgy] = getWonderBoardPos(wObj);
+              setCamera({ gx: wgx + 2, gy: wgy, scale: 19 });
+            }
+          }
+        } else if (initHash.riverName) {
           const rp = getRiverProfile(initHash.riverName);
           if (rp) {
             setSelectedRiverName(rp.name);
@@ -201,7 +221,9 @@ export default function App() {
     if (!data) return;
     const p = new URLSearchParams();
     p.set("lens", lensId);
-    if (selectedRiverName) {
+    if (selectedWonderId) {
+      p.set("wonder", selectedWonderId);
+    } else if (selectedRiverName) {
       p.set("river", selectedRiverName);
     } else if (selectedParkIdx !== null && data.parks?.[selectedParkIdx]) {
       p.set("park", data.parks[selectedParkIdx].id);
@@ -217,7 +239,9 @@ export default function App() {
       "at",
       `${camera.gx.toFixed(1)},${camera.gy.toFixed(1)},${camera.scale.toFixed(2)}`
     );
-    if (selectedRiverName) {
+    if (selectedWonderId) {
+      p.set("view", "wonder");
+    } else if (selectedRiverName) {
       p.set("view", "river");
     } else if (selectedParkIdx !== null) {
       p.set("view", "park");
@@ -236,6 +260,7 @@ export default function App() {
     selectedParkIdx,
     selectedRiverName,
     selectedSllIdx,
+    selectedWonderId,
   ]);
 
   // Scorciatoie globali: / cerca, L scorre lenti, R risorse, ? aiuto, Esc chiudi
@@ -310,6 +335,8 @@ export default function App() {
       setParkReturnTo(null);
       setSelectedRiverName(null);
       setRiverReturnTo(null);
+      setSelectedWonderId(null);
+      setWonderReturnTo(null);
       setSelectedSllIdx(sllIdx);
       setSelectedComuneIdx(null);
       setSelectedHexKey(null);
@@ -330,6 +357,8 @@ export default function App() {
       setParkReturnTo(null);
       setSelectedRiverName(null);
       setRiverReturnTo(null);
+      setSelectedWonderId(null);
+      setWonderReturnTo(null);
       setSelectedSllIdx(com.sllIdx);
       setSelectedComuneIdx(comIdx);
       setSelectedHexKey(null);
@@ -351,6 +380,8 @@ export default function App() {
       setSelectedHexKey(null);
       setSelectedRiverName(null);
       setRiverReturnTo(null);
+      setSelectedWonderId(null);
+      setWonderReturnTo(null);
       setCityView(false);
       setSelectedParkIdx(parkIdx);
       setParkReturnTo(returnTo ?? null);
@@ -373,6 +404,8 @@ export default function App() {
       setSelectedHexKey(null);
       setSelectedParkIdx(null);
       setParkReturnTo(null);
+      setSelectedWonderId(null);
+      setWonderReturnTo(null);
       setCityView(false);
       setSelectedRiverName(canonicalName);
       setShowRiverBasin(true);
@@ -415,6 +448,32 @@ export default function App() {
     [data]
   );
 
+  const handleSelectWonder = useCallback(
+    (wonderId: string, returnTo?: { label: string; onBack: () => void }) => {
+      if (!data) return;
+      const w = data.overlays.wonders.find((item) => item.id === wonderId);
+      if (!w) return;
+      setSelectedSllIdx(null);
+      setSelectedComuneIdx(null);
+      setSelectedHexKey(null);
+      setSelectedParkIdx(null);
+      setParkReturnTo(null);
+      setSelectedRiverName(null);
+      setRiverReturnTo(null);
+      setCityView(false);
+      setSelectedWonderId(w.id);
+      setWonderReturnTo(returnTo ?? null);
+      setLayers((prev) => ({ ...prev, wonders: true }));
+      setRightSidebarOpen(true);
+      const [wgx, wgy] =
+        w.kind === "unesco" ? getWonderBoardPos(w) : [w.gx, w.gy];
+      const targetScale = 19;
+      const sbOffset = 190 / targetScale;
+      mapRef.current?.flyTo(wgx + sbOffset, wgy, targetScale);
+    },
+    [data]
+  );
+
   const handleSelectHex = useCallback(
     (hex: RawHexTuple | null) => {
       if (!hex || hex[HEX_IDX.KIND] !== 4) {
@@ -424,6 +483,8 @@ export default function App() {
         setParkReturnTo(null);
         setSelectedRiverName(null);
         setRiverReturnTo(null);
+        setSelectedWonderId(null);
+        setWonderReturnTo(null);
         if (selectedSllIdx !== null) {
           setSelectedSllIdx(null);
           setCityView(false);
@@ -434,6 +495,8 @@ export default function App() {
       setParkReturnTo(null);
       setSelectedRiverName(null);
       setRiverReturnTo(null);
+      setSelectedWonderId(null);
+      setWonderReturnTo(null);
       setSelectedSllIdx(hex[HEX_IDX.SLL_IDX]);
       setSelectedComuneIdx(hex[HEX_IDX.COM_IDX]);
       setSelectedHexKey(`${hex[HEX_IDX.COL]},${hex[HEX_IDX.ROW]}`);
@@ -536,17 +599,24 @@ export default function App() {
       }
     }
     for (const w of data.overlays.wonders) {
-      if (w.name.toLowerCase().includes(q)) {
+      const wd = getWonderInfo(w.id);
+      if (
+        w.name.toLowerCase().includes(q) ||
+        w.city.toLowerCase().includes(q) ||
+        (wd?.shortTitle.toLowerCase().includes(q) ?? false) ||
+        q.includes("unesco") ||
+        q.includes("meravigli")
+      ) {
         items.push({
-          kind: w.kind === "unesco" ? "UNESCO" : "Parco Nazionale",
-          label: w.name,
-          sub: w.city,
-          onPick: () => mapRef.current?.flyTo(w.gx, w.gy, 18),
+          kind: w.kind === "unesco" ? "Meraviglia UNESCO" : "Parco Nazionale",
+          label: wd?.shortTitle ?? w.name,
+          sub: `${w.city} · UNESCO ${w.year}`,
+          onPick: () => handleSelectWonder(w.id),
         });
       }
     }
     return items.slice(0, 12);
-  }, [data, handleSelectComune, handleSelectPark, handleSelectRiver, handleSelectSll, searchQuery]);
+  }, [data, handleSelectComune, handleSelectPark, handleSelectRiver, handleSelectSll, handleSelectWonder, searchQuery]);
 
   if (!data) {
     return (
@@ -579,6 +649,10 @@ export default function App() {
   const selectedParkObj =
     selectedParkIdx !== null ? (data.parks ?? [])[selectedParkIdx] ?? null : null;
   const selectedRiverObj = getRiverProfile(selectedRiverName);
+  const selectedWonderObj =
+    selectedWonderId !== null
+      ? data.overlays.wonders.find((w) => w.id === selectedWonderId) ?? null
+      : null;
 
   return (
     <div className="civ-root">
@@ -594,6 +668,8 @@ export default function App() {
               setParkReturnTo(null);
               setSelectedRiverName(null);
               setRiverReturnTo(null);
+              setSelectedWonderId(null);
+              setWonderReturnTo(null);
               setCityView(false);
               setRightSidebarOpen(true);
               mapRef.current?.resetCamera();
@@ -849,17 +925,45 @@ export default function App() {
           selectedParkIdx={selectedParkIdx}
           selectedRiverName={selectedRiverName}
           showRiverBasin={showRiverBasin}
+          selectedWonderId={selectedWonderId}
           selectedHexKey={selectedHexKey}
           camera={camera}
           onCameraChange={setCamera}
           onSelectSll={handleSelectSll}
           onSelectPark={(pkIdx) => handleSelectPark(pkIdx)}
           onSelectRiver={(rName) => handleSelectRiver(rName)}
+          onSelectWonder={(wId) => handleSelectWonder(wId)}
           onSelectHex={handleSelectHex}
         />
 
-        {/* TARGA ESPLICATIVA IN ALTO A SINISTRA IN VISTA PARCO / FIUME / CITTÀ / COMUNE */}
-        {selectedRiverObj && !advisorOpen ? (
+        {/* TARGA ESPLICATIVA IN ALTO A SINISTRA IN VISTA MERAVIGLIA / FIUME / PARCO / CITTÀ / COMUNE */}
+        {selectedWonderObj && !advisorOpen ? (
+          (() => {
+            const wd = getWonderInfo(selectedWonderObj.id);
+            return (
+              <div className="civ-cityview-plaque">
+                <div className="cvp-head">
+                  <span className="cvp-gold-dot" />
+                  <strong>
+                    {(wd?.shortTitle ?? selectedWonderObj.name).toUpperCase()}
+                  </strong>
+                  <span style={{ whiteSpace: "nowrap" }}>· UNESCO {selectedWonderObj.year}</span>
+                </div>
+                <div className="cvp-row">
+                  <span className="cvp-pill">🏛</span>
+                  <span>
+                    {selectedWonderObj.city} ·{" "}
+                    {wd?.keyMetricValue ?? selectedWonderObj.name}
+                  </span>
+                </div>
+                <div className="cvp-row">
+                  <span className="cvp-pill">🏺</span>
+                  <span>{wd?.era ?? "Patrimonio Mondiale UNESCO"}</span>
+                </div>
+              </div>
+            );
+          })()
+        ) : selectedRiverObj && !advisorOpen ? (
           <div className="civ-cityview-plaque">
             <div className="cvp-head">
               <span className="cvp-aqua-dot" />
@@ -1375,12 +1479,13 @@ export default function App() {
             onSelectSll={(idx) => handleSelectSll(idx, true)}
             onSelectComune={(cIdx) => handleSelectComune(cIdx)}
             onSelectRiver={(rName) => handleSelectRiver(rName)}
+            onSelectWonder={(wId) => handleSelectWonder(wId)}
             onFlyToGrid={(gx, gy, sc) => mapRef.current?.flyTo(gx, gy, sc)}
             onClose={() => setAdvisorOpen(false)}
           />
         )}
 
-        {/* 5. PANNELLO DESTRO: VISTA PARCO, FIUME, REGIONE, VISTA CITTÀ (SLL) O VISTA COMUNE */}
+        {/* 5. PANNELLO DESTRO: VISTA MERAVIGLIA, PARCO, FIUME, REGIONE, VISTA CITTÀ (SLL) O VISTA COMUNE */}
         {rightSidebarOpen && (
           <CityAndRegionSidebar
             data={data}
@@ -1388,11 +1493,13 @@ export default function App() {
             selectedComuneIdx={selectedComuneIdx}
             selectedParkIdx={selectedParkIdx}
             selectedRiverName={selectedRiverName}
+            selectedWonderId={selectedWonderId}
             showRiverBasin={showRiverBasin}
             isOrographyLens={lensId === "elevation"}
             selectedHexKey={selectedHexKey}
             parkReturnTo={parkReturnTo}
             riverReturnTo={riverReturnTo}
+            wonderReturnTo={wonderReturnTo}
             onToggleRiverBasin={() => setShowRiverBasin((v) => !v)}
             onSwitchToOrography={() => setLensId("elevation")}
             onSelectRegion={() => {
@@ -1402,6 +1509,8 @@ export default function App() {
               setParkReturnTo(null);
               setSelectedRiverName(null);
               setRiverReturnTo(null);
+              setSelectedWonderId(null);
+              setWonderReturnTo(null);
               setSelectedHexKey(null);
               setCityView(false);
               mapRef.current?.resetCamera();
@@ -1410,9 +1519,17 @@ export default function App() {
             onSelectComune={handleSelectComune}
             onSelectPark={handleSelectPark}
             onSelectRiver={handleSelectRiver}
+            onSelectWonder={handleSelectWonder}
             onSelectHexCoords={handleSelectHexCoords}
             onClose={() => {
-              if (selectedRiverName !== null) {
+              if (selectedWonderId !== null) {
+                if (wonderReturnTo) {
+                  wonderReturnTo.onBack();
+                } else {
+                  setSelectedWonderId(null);
+                  setWonderReturnTo(null);
+                }
+              } else if (selectedRiverName !== null) {
                 if (riverReturnTo) {
                   riverReturnTo.onBack();
                 } else {

@@ -72,12 +72,14 @@ interface CivMapCanvasProps {
   selectedParkIdx: number | null;
   selectedRiverName: string | null;
   showRiverBasin?: boolean;
+  selectedWonderId: string | null;
   selectedHexKey: string | null;
   camera: CameraState;
   onCameraChange: (cam: CameraState) => void;
   onSelectSll: (sllIdx: number, enterCityView: boolean) => void;
   onSelectPark: (parkIdx: number) => void;
   onSelectRiver: (riverName: string) => void;
+  onSelectWonder: (wonderId: string) => void;
   onSelectHex: (hex: RawHexTuple | null) => void;
 }
 
@@ -119,9 +121,17 @@ const WONDER_SHORT_LABELS: Record<string, string> = {
   unesco_gessi: "★ Grotte e Gessi",
 };
 
-function getWonderBoardPos(w: WonderItem): [number, number] {
+export function getWonderBoardPos(w: WonderItem): [number, number] {
   const [dx, dy] = WONDER_BOARD_OFFSETS[w.id] ?? [0, 0];
   return [w.gx + dx, w.gy + dy];
+}
+
+interface WonderLabelRect {
+  wonderId: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 interface BannerRect {
@@ -153,12 +163,14 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       selectedParkIdx,
       selectedRiverName,
       showRiverBasin = true,
+      selectedWonderId,
       selectedHexKey,
       camera,
       onCameraChange,
       onSelectSll,
       onSelectPark,
       onSelectRiver,
+      onSelectWonder,
       onSelectHex,
     },
     ref
@@ -169,6 +181,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
     const miniRef = useRef<HTMLCanvasElement>(null);
     const bannerRectsRef = useRef<BannerRect[]>([]);
     const parkRectsRef = useRef<ParkBadgeRect[]>([]);
+    const wonderRectsRef = useRef<WonderLabelRect[]>([]);
     const riverLabelRectsRef = useRef<RiverLabelRect[]>([]);
     const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
     const pinchRef = useRef<{
@@ -1730,6 +1743,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       }
 
       // 10. Meraviglie (UNESCO 2.5D uniche stile Civilization & Parchi), Porti/Aeroporti, Risorse Energetiche
+      const placedWonderLabels: WonderLabelRect[] = [];
       if (layers.wonders) {
         const wSize = Math.max(38, Math.min(92, R * 3.85));
         for (const w of data.overlays.wonders) {
@@ -1744,10 +1758,27 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
             ) {
               continue;
             }
+            const isSelWonder = selectedWonderId === w.id;
+            if (isSelWonder) {
+              ctx.save();
+              ctx.strokeStyle = "rgba(255, 224, 114, 0.38)";
+              ctx.lineWidth = 7.5;
+              ctx.beginPath();
+              ctx.ellipse(sx, sy + wSize * 0.04, wSize * 0.39, wSize * 0.18, 0, 0, Math.PI * 2);
+              ctx.stroke();
+
+              ctx.strokeStyle = "#ffe588";
+              ctx.lineWidth = 2.4;
+              ctx.beginPath();
+              ctx.ellipse(sx, sy + wSize * 0.04, wSize * 0.36, wSize * 0.16, 0, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
+
             const sprite =
               artAtlas.sprites.wonders[w.id] ?? artAtlas.sprites.wonderArch;
             ctx.save();
-            if (!isTerrain) {
+            if (!isTerrain && !isSelWonder) {
               ctx.globalAlpha = 0.88;
             }
             ctx.drawImage(
@@ -1759,7 +1790,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
             );
             ctx.restore();
 
-            if (R >= 10.5) {
+            if (R >= 10.5 || isSelWonder) {
               const shortLbl = WONDER_SHORT_LABELS[w.id] ?? `★ ${w.city}`;
               ctx.save();
               ctx.font = "700 10px Inter, sans-serif";
@@ -1768,19 +1799,31 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
               const ph = 16;
               const px = sx - pw * 0.5;
               const py = sy + wSize * 0.14;
-              ctx.fillStyle = "rgba(14, 22, 34, 0.88)";
-              ctx.strokeStyle = "rgba(244, 205, 104, 0.88)";
-              ctx.lineWidth = 1.1;
+              ctx.fillStyle = isSelWonder
+                ? "rgba(44, 32, 12, 0.96)"
+                : "rgba(14, 22, 34, 0.88)";
+              ctx.strokeStyle = isSelWonder
+                ? "#ffe588"
+                : "rgba(244, 205, 104, 0.88)";
+              ctx.lineWidth = isSelWonder ? 1.5 : 1.1;
               ctx.beginPath();
               ctx.roundRect(px, py, pw, ph, 8);
               ctx.fill();
               ctx.stroke();
 
-              ctx.fillStyle = "#ffe9a8";
+              ctx.fillStyle = isSelWonder ? "#ffffff" : "#ffe9a8";
               ctx.textAlign = "center";
               ctx.textBaseline = "middle";
               ctx.fillText(shortLbl, sx, py + ph * 0.5 + 0.4);
               ctx.restore();
+
+              placedWonderLabels.push({
+                wonderId: w.id,
+                x: px,
+                y: py,
+                w: pw,
+                h: ph,
+              });
             }
           } else {
             const [sx, sy] = boardToScreen(w.gx, w.gy);
@@ -1801,6 +1844,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           }
         }
       }
+      wonderRectsRef.current = placedWonderLabels;
 
       if (layers.hubs) {
         for (const hb of data.overlays.hubs) {
@@ -2293,6 +2337,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       selectedParkIdx,
       selectedRiverName,
       selectedSllIdx,
+      selectedWonderId,
       selectionEdges,
       size.h,
       size.w,
@@ -2609,16 +2654,26 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       // Hit-test meraviglie / centrali
       let hoverWonder: WonderItem | null = null;
       if (layers.wonders) {
-        const wSize = Math.max(38, Math.min(92, camera.scale * 3.85));
-        const hitRadius = Math.max(17, Math.min(36, camera.scale * 1.55));
-        for (const w of data.overlays.wonders) {
-          const [wgx, wgy] =
-            w.kind === "unesco" ? getWonderBoardPos(w) : [w.gx, w.gy];
-          const [wx, wy] = boardToScreen(wgx, wgy);
-          const cyOff = w.kind === "unesco" ? -wSize * 0.14 : 0;
-          if (Math.hypot(sx - wx, sy - (wy + cyOff)) <= hitRadius) {
-            hoverWonder = w;
-            break;
+        const hitWonderLbl = wonderRectsRef.current.find(
+          (wl) => sx >= wl.x && sx <= wl.x + wl.w && sy >= wl.y && sy <= wl.y + wl.h
+        );
+        if (hitWonderLbl) {
+          hoverWonder =
+            data.overlays.wonders.find((w) => w.id === hitWonderLbl.wonderId) ??
+            null;
+        }
+        if (!hoverWonder) {
+          const wSize = Math.max(38, Math.min(92, camera.scale * 3.85));
+          const hitRadius = Math.max(17, Math.min(36, camera.scale * 1.55));
+          for (const w of data.overlays.wonders) {
+            const [wgx, wgy] =
+              w.kind === "unesco" ? getWonderBoardPos(w) : [w.gx, w.gy];
+            const [wx, wy] = boardToScreen(wgx, wgy);
+            const cyOff = w.kind === "unesco" ? -wSize * 0.14 : 0;
+            if (Math.hypot(sx - wx, sy - (wy + cyOff)) <= hitRadius) {
+              hoverWonder = w;
+              break;
+            }
           }
         }
       }
@@ -2698,6 +2753,28 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       if (hitPark) {
         onSelectPark(hitPark.parkIdx);
         return;
+      }
+
+      // Click su Meraviglia UNESCO o sulla sua etichetta -> Apre Scheda Meraviglia!
+      if (layers.wonders) {
+        const hitWonderLbl = wonderRectsRef.current.find(
+          (wl) => sx >= wl.x && sx <= wl.x + wl.w && sy >= wl.y && sy <= wl.y + wl.h
+        );
+        if (hitWonderLbl) {
+          onSelectWonder(hitWonderLbl.wonderId);
+          return;
+        }
+        const wSize = Math.max(38, Math.min(92, camera.scale * 3.85));
+        const hitRadius = Math.max(17, Math.min(36, camera.scale * 1.55));
+        for (const w of data.overlays.wonders) {
+          if (w.kind !== "unesco") continue;
+          const [wgx, wgy] = getWonderBoardPos(w);
+          const [wx, wy] = boardToScreen(wgx, wgy);
+          if (Math.hypot(sx - wx, sy - (wy - wSize * 0.14)) <= hitRadius) {
+            onSelectWonder(w.id);
+            return;
+          }
+        }
       }
 
       // Click su nome fiume o direttamente sull'alveo blu -> Apre Scheda Fiume ed evidenzia il corso!
@@ -2796,7 +2873,9 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
                 (hoverState?.hoverParkIdx !== null &&
                   hoverState?.hoverParkIdx !== undefined) ||
                 (hoverState?.hoverRiverName !== null &&
-                  hoverState?.hoverRiverName !== undefined)
+                  hoverState?.hoverRiverName !== undefined) ||
+                (hoverState?.hoverWonder !== null &&
+                  hoverState?.hoverWonder !== undefined)
               ? "pointer"
               : hoveredHex && hoveredHex[HEX_IDX.KIND] === 4
               ? "pointer"
@@ -2894,7 +2973,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
               {hoverState.hoverWonder && (
                 <div className="tt-special">
                   <div>
-                    🏛 {hoverState.hoverWonder.name} ({hoverState.hoverWonder.year})
+                    🏛 {hoverState.hoverWonder.name} ({hoverState.hoverWonder.year}) · Clicca per aprire la scheda
                   </div>
                   {(() => {
                     const info = getWonderInfo(hoverState.hoverWonder.id);

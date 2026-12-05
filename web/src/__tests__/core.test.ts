@@ -85,8 +85,16 @@ describe("riversCatalog & wikiCatalog", () => {
     expect(getRiverProfile("Po di Goro")?.rank).toBe(3);
   });
 
-  it("covers all 5 UNESCO wonders, 17 parks, and prefers exact Comune wikiUrl", () => {
+  it("covers all 5 UNESCO wonders with history & official links, 17 parks, and prefers exact Comune wikiUrl", () => {
     expect(Object.keys(WONDERS_CATALOG).length).toBe(5);
+    for (const wd of Object.values(WONDERS_CATALOG)) {
+      expect(wd.shortTitle.length).toBeGreaterThan(3);
+      expect(wd.history.length).toBeGreaterThanOrEqual(2);
+      expect(wd.highlights.length).toBeGreaterThanOrEqual(3);
+      expect(wd.quote.length).toBeGreaterThan(10);
+      expect(wd.officialUrl.startsWith("https://")).toBe(true);
+      expect(wd.unescoUrl.startsWith("https://whc.unesco.org/en/list/")).toBe(true);
+    }
     expect(Object.keys(PARKS_WIKI).length).toBe(17);
     expect(getWonderInfo("unesco_bo")?.wikiUrl).toContain("Portici_di_Bologna");
     expect(getParkWikiUrl("pn_casentinesi")).toContain("Foreste_Casentinesi");
