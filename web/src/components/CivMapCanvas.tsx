@@ -12,6 +12,7 @@ import {
   BIOME_NAMES,
   type EmiliaCivData,
   HEX_IDX,
+  type HubItem,
   LENSES,
   type LensId,
   type MapLayerFlags,
@@ -28,6 +29,7 @@ import {
   sampleHypsometric,
   sampleRamp,
 } from "../civTypes";
+import { getHubProfile, getRailProfile, getRoadProfile } from "../data/infraCatalog";
 import { getRiverProfile } from "../data/riversCatalog";
 import { getWonderInfo } from "../data/wikiCatalog";
 import {
@@ -35,15 +37,27 @@ import {
   EDGE_NEIGHBOR_ODD,
   HALF_SQRT3,
   HEX_VERTS,
+  type MotorwayShieldRect,
   type RiverLabelRect,
   SQRT3,
   computeStaticEdges,
   hash2d,
   hexToBoard,
+  hitTestRailPolyline,
   hitTestRiverLabel,
   hitTestRiverPolyline,
+  hitTestRoadPolyline,
 } from "../map/mapGeometry";
 import { computeUrbanTopology } from "../map/urbanTopology";
+import {
+  drawAirportGlyph,
+  drawDistrictGlyph,
+  drawHydroGlyph,
+  drawParkTreeGlyph,
+  drawPortGlyph,
+  drawSpecGlyph,
+  drawThermalGlyph,
+} from "./civMapIcons";
 import { createCivArtAtlas } from "./civSprites";
 
 export { hexToBoard };
@@ -72,6 +86,9 @@ interface CivMapCanvasProps {
   selectedParkIdx: number | null;
   selectedRiverName: string | null;
   showRiverBasin?: boolean;
+  selectedRoadCode: string | null;
+  selectedRailId: string | null;
+  selectedHubId: string | null;
   selectedWonderId: string | null;
   selectedHexKey: string | null;
   camera: CameraState;
@@ -79,6 +96,9 @@ interface CivMapCanvasProps {
   onSelectSll: (sllIdx: number, enterCityView: boolean) => void;
   onSelectPark: (parkIdx: number) => void;
   onSelectRiver: (riverName: string) => void;
+  onSelectRoad: (code: string) => void;
+  onSelectRail: (id: string) => void;
+  onSelectHub: (id: string) => void;
   onSelectWonder: (wonderId: string) => void;
   onSelectHex: (hex: RawHexTuple | null) => void;
 }
@@ -89,20 +109,6 @@ function tierColor(pop: number): string {
   if (pop >= 120_000) return "#d98a3c"; // Città medie ambra (Piacenza, Rimini, Ravenna, Forlì, Cesena...)
   if (pop >= 50_000) return "#9d72d4";  // Centri distrettuali viola
   return "#8b7c62";                     // Piccoli sistemi locali bronzo
-}
-
-function specShortGlyph(specTitle: string): string {
-  if (specTitle.includes("Metropoli")) return "🏛";
-  if (specTitle.includes("macchine") || specTitle.includes("motori")) return "⚙";
-  if (specTitle.includes("ceramica")) return "🏺";
-  if (specTitle.includes("cibo")) return "🌾";
-  if (specTitle.includes("turistica")) return "☀";
-  if (specTitle.includes("portuale")) return "⚓";
-  if (specTitle.includes("scarpa") || specTitle.includes("moda")) return "🧵";
-  if (specTitle.includes("mobile")) return "🪑";
-  if (specTitle.includes("chimica")) return "⚗";
-  if (specTitle.includes("servizi")) return "⚖";
-  return "★";
 }
 
 const WONDER_BOARD_OFFSETS: Record<string, [number, number]> = {
@@ -163,6 +169,9 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       selectedParkIdx,
       selectedRiverName,
       showRiverBasin = true,
+      selectedRoadCode,
+      selectedRailId,
+      selectedHubId,
       selectedWonderId,
       selectedHexKey,
       camera,
@@ -170,6 +179,9 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       onSelectSll,
       onSelectPark,
       onSelectRiver,
+      onSelectRoad,
+      onSelectRail,
+      onSelectHub,
       onSelectWonder,
       onSelectHex,
     },
@@ -183,6 +195,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
     const parkRectsRef = useRef<ParkBadgeRect[]>([]);
     const wonderRectsRef = useRef<WonderLabelRect[]>([]);
     const riverLabelRectsRef = useRef<RiverLabelRect[]>([]);
+    const shieldRectsRef = useRef<MotorwayShieldRect[]>([]);
     const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
     const pinchRef = useRef<{
       startDist: number;
@@ -353,6 +366,9 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       hoverSllIdx: number | null;
       hoverParkIdx: number | null;
       hoverRiverName: string | null;
+      hoverRoadCode: string | null;
+      hoverRailId: string | null;
+      hoverHub: HubItem | null;
       hoverWonder: WonderItem | null;
       hoverResource: string | null;
       hoverPeak: PeakItem | null;
@@ -603,19 +619,55 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           if (!octx) return;
           octx.fillStyle = "#131e2a";
           octx.fillRect(0, 0, 1600, 900);
-          octx.drawImage(srcCanvas, 0, 0, 1600, 900);
-          // Cartiglio oro in basso a sinistra
-          octx.fillStyle = "rgba(14, 22, 34, 0.9)";
+
+          // Center-crop (cover) per preservare l'aspect ratio senza distorsioni
+          const srcRatio = srcCanvas.width / Math.max(1, srcCanvas.height);
+          const dstRatio = 1600 / 900;
+          let sx = 0;
+          let sy = 0;
+          let sw = srcCanvas.width;
+          let sh = srcCanvas.height;
+          if (srcRatio > dstRatio) {
+            sw = Math.round(srcCanvas.height * dstRatio);
+            sx = Math.round((srcCanvas.width - sw) * 0.5);
+          } else if (srcRatio < dstRatio) {
+            sh = Math.round(srcCanvas.width / dstRatio);
+            sy = Math.round((srcCanvas.height - sh) * 0.5);
+          }
+          octx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, 1600, 900);
+
+          // Cartiglio oro doppio bordo in basso a sinistra
+          const cardX = 24;
+          const cardY = 818;
+          const cardW = 540;
+          const cardH = 58;
+          octx.fillStyle = "rgba(12, 20, 32, 0.92)";
           octx.strokeStyle = "#c9a45c";
-          octx.lineWidth = 1.5;
-          octx.fillRect(24, 832, 540, 44);
-          octx.strokeRect(24, 832, 540, 44);
-          octx.fillStyle = "#e8dcc0";
-          octx.font = "600 16px Cinzel, serif";
+          octx.lineWidth = 1.6;
+          octx.beginPath();
+          octx.roundRect(cardX, cardY, cardW, cardH, 8);
+          octx.fill();
+          octx.stroke();
+
+          octx.strokeStyle = "rgba(255, 240, 198, 0.24)";
+          octx.lineWidth = 0.8;
+          octx.beginPath();
+          octx.roundRect(cardX + 3, cardY + 3, cardW - 6, cardH - 6, 6);
+          octx.stroke();
+
+          octx.fillStyle = "#f2dca6";
+          octx.font = "700 16px Cinzel, serif";
           octx.fillText(
             `EMILIACIV · ${activeLens.name.toUpperCase()}`,
-            40,
-            860
+            cardX + 16,
+            cardY + 26
+          );
+          octx.fillStyle = "#a89f8d";
+          octx.font = "500 11.5px Inter, sans-serif";
+          octx.fillText(
+            `Emilia-Romagna · Scala 10× · ${activeLens.sourceNote}`,
+            cardX + 16,
+            cardY + 45
           );
           const link = document.createElement("a");
           link.download = `emiliaciv_${lensId}.png`;
@@ -719,8 +771,12 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // 1. Sfondo mare profondo e pattern world-space sincronizzati con la camera
-      ctx.fillStyle = "#1e4a72";
+      // 1. Sfondo mare profondo con gradiente e pattern world-space sincronizzati con la camera
+      const seaBg = ctx.createLinearGradient(0, 0, 0, size.h);
+      seaBg.addColorStop(0, "#183d60");
+      seaBg.addColorStop(0.55, "#1e4a72");
+      seaBg.addColorStop(1, "#14324f");
+      ctx.fillStyle = seaBg;
       ctx.fillRect(0, 0, size.w, size.h);
 
       const R = camera.scale;
@@ -794,33 +850,68 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       // Cache stato filtrato per la seconda passata sprite Y-sorted
       const dimmedSet = !isTerrain && rangeFilter ? new Set<number>() : null;
 
-      // 2. Passata riempimento esagoni (mare, patchwork coltivi, biomi pittorici, hillshade, griglia)
+      // 2a. Passata Mare aperto / Mare costiero (senza griglia a zoom panoramici)
       for (let r = rStart; r <= rEnd; r++) {
         for (let c = cStart; c <= cEnd; c++) {
           const h = getHexAt(c, r);
-          if (!h) continue;
+          if (!h || h[2] >= 3) continue;
+          const kind = h[2];
+          const [gx, gy] = hexToBoard(c, r);
+          const [sx, sy] = boardToScreen(gx, gy);
+          const seaJitter = Math.round((hash2d(c, r) - 0.5) * 7);
+
+          traceHex(sx, sy, R + 0.45);
+          if (kind === 1) {
+            ctx.fillStyle = `rgb(${44 + seaJitter},${104 + seaJitter},${150 + seaJitter})`;
+          } else {
+            ctx.fillStyle = `rgb(${28 + seaJitter},${72 + seaJitter},${112 + seaJitter})`;
+          }
+          ctx.fill();
+          if (seaPat && R >= 5.5) {
+            ctx.fillStyle = seaPat;
+            ctx.fill();
+          }
+          if (R >= 16) {
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.035)";
+            ctx.lineWidth = 0.55;
+            traceHex(sx, sy, R);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // 2b. Batimetria costiera morbida (disegnata prima della terraferma così resta lato mare)
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (const [x0, y0, x1, y1] of staticEdges.coastSegs) {
+        const [sx0, sy0] = boardToScreen(x0, y0);
+        const [sx1, sy1] = boardToScreen(x1, y1);
+        ctx.moveTo(sx0, sy0);
+        ctx.lineTo(sx1, sy1);
+      }
+      ctx.strokeStyle = "rgba(64, 152, 204, 0.24)";
+      ctx.lineWidth = Math.max(10, R * 1.05);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(110, 196, 234, 0.28)";
+      ctx.lineWidth = Math.max(6, R * 0.62);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(176, 232, 250, 0.36)";
+      ctx.lineWidth = Math.max(3.2, R * 0.30);
+      ctx.stroke();
+      ctx.restore();
+
+      // 2c. Passata riempimento esagoni di terra (patchwork coltivi, biomi pittorici, hillshade caldo/freddo, griglia adattiva)
+      for (let r = rStart; r <= rEnd; r++) {
+        for (let c = cStart; c <= cEnd; c++) {
+          const h = getHexAt(c, r);
+          if (!h || h[2] < 3) continue;
           const kind = h[2];
           const biome = h[3];
           const shade = h[6];
           const [gx, gy] = hexToBoard(c, r);
           const [sx, sy] = boardToScreen(gx, gy);
-
-          // Mare aperto / Costa con onde leggere
-          if (kind < 3) {
-            traceHex(sx, sy, R + 0.4);
-            ctx.fillStyle = kind === 1 ? "#316e9c" : "#1e4a72";
-            ctx.fill();
-            if (seaPat && R >= 5.5) {
-              ctx.fillStyle = seaPat;
-              ctx.fill();
-            }
-            if (R >= 8) {
-              ctx.strokeStyle = "rgba(255, 255, 255, 0.055)";
-              ctx.lineWidth = 0.6;
-              ctx.stroke();
-            }
-            continue;
-          }
 
           const inER = kind === 4;
           const rnd = hash2d(c, r);
@@ -833,7 +924,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
             const lum = bc[0] * 0.3 + bc[1] * 0.5 + bc[2] * 0.2;
             const rCol = Math.round((bc[0] * 0.32 + lum * 0.68) * 0.46 + shade * 8);
             const gCol = Math.round((bc[1] * 0.32 + lum * 0.68) * 0.5 + shade * 8);
-            const bCol = Math.round((bc[2] * 0.32 + lum * 0.68) * 0.52 + shade * 6);
+            const bCol = Math.round((bc[2] * 0.32 + lum * 0.68) * 0.52 + shade * 7);
             ctx.fillStyle = `rgb(${Math.max(18, rCol)},${Math.max(22, gCol)},${Math.max(22, bCol)})`;
             ctx.fill();
             if (mottlePat && R >= 6) {
@@ -849,12 +940,12 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
             if (effectiveBiome === 6 && farmlandPat && R >= 5.2) {
               ctx.fillStyle = farmlandPat;
               ctx.fill();
-              // Leggera velatura hillshade NO/SE sui campi
+              // Velatura hillshade a temperatura colore (luce oro NO / ombra ardesia SE)
               if (Math.abs(shade) > 0.04) {
                 ctx.fillStyle =
                   shade > 0
-                    ? `rgba(255, 250, 220, ${Math.min(0.2, shade * 0.16).toFixed(3)})`
-                    : `rgba(18, 26, 18, ${Math.min(0.24, -shade * 0.22).toFixed(3)})`;
+                    ? `rgba(255, 246, 204, ${Math.min(0.20, shade * 0.17).toFixed(3)})`
+                    : `rgba(22, 34, 54, ${Math.min(0.24, -shade * 0.22).toFixed(3)})`;
                 ctx.fill();
               }
             } else if ((effectiveBiome === 5 || effectiveBiome === 4) && meadowPat && R >= 5.2) {
@@ -867,17 +958,20 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
               if (Math.abs(shade) > 0.04) {
                 ctx.fillStyle =
                   shade > 0
-                    ? `rgba(255, 250, 220, ${Math.min(0.18, shade * 0.15).toFixed(3)})`
-                    : `rgba(18, 26, 18, ${Math.min(0.24, -shade * 0.22).toFixed(3)})`;
+                    ? `rgba(255, 246, 204, ${Math.min(0.19, shade * 0.16).toFixed(3)})`
+                    : `rgba(22, 34, 54, ${Math.min(0.24, -shade * 0.22).toFixed(3)})`;
                 ctx.fill();
               }
             } else {
               const base = BIOME_COLORS[effectiveBiome] ?? [120, 140, 80];
               const jitter = (rnd - 0.5) * 14;
-              const hillMod = shade * 26;
-              const rCol = Math.max(16, Math.min(248, Math.round(base[0] + jitter + hillMod)));
-              const gCol = Math.max(20, Math.min(248, Math.round(base[1] + jitter * 0.85 + hillMod)));
-              const bCol = Math.max(16, Math.min(248, Math.round(base[2] - jitter * 0.25 + hillMod * 0.72)));
+              // Modulazione luce calda NO / ombra fredda SE
+              const rMod = shade * 28;
+              const gMod = shade >= 0 ? shade * 25 : shade * 24;
+              const bMod = shade >= 0 ? shade * 15 : shade * 16;
+              const rCol = Math.max(16, Math.min(248, Math.round(base[0] + jitter + rMod)));
+              const gCol = Math.max(20, Math.min(248, Math.round(base[1] + jitter * 0.85 + gMod)));
+              const bCol = Math.max(16, Math.min(248, Math.round(base[2] - jitter * 0.25 + bMod)));
               ctx.fillStyle = `rgb(${rCol},${gCol},${bCol})`;
               ctx.fill();
               if (mottlePat && R >= 6) {
@@ -910,10 +1004,12 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
                       activeLens.ramp,
                       activeLens.log
                     );
-              const hillMod = lensId === "elevation" ? shade * 22 : shade * 12;
-              const rCol = Math.max(6, Math.min(255, Math.round(rawRgb[0] + hillMod)));
-              const gCol = Math.max(6, Math.min(255, Math.round(rawRgb[1] + hillMod)));
-              const bCol = Math.max(8, Math.min(255, Math.round(rawRgb[2] + hillMod)));
+              const rMod = lensId === "elevation" ? shade * 23 : shade * 11;
+              const gMod = lensId === "elevation" ? shade * 21 : shade * 11;
+              const bMod = lensId === "elevation" ? shade * 15 : shade * 10;
+              const rCol = Math.max(6, Math.min(255, Math.round(rawRgb[0] + rMod)));
+              const gCol = Math.max(6, Math.min(255, Math.round(rawRgb[1] + gMod)));
+              const bCol = Math.max(8, Math.min(255, Math.round(rawRgb[2] + bMod)));
               ctx.fillStyle = `rgb(${rCol},${gCol},${bCol})`;
               ctx.fill();
               if (mottlePat && R >= 6) {
@@ -926,15 +1022,19 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
             }
           }
 
-          // Griglia esagonale chiara e sottile (omessa dentro i cluster Carcassonne in vista Terreno)
+          // Griglia esagonale adattiva (omessa dentro i cluster Carcassonne in vista Terreno)
           const isMergedTile = isTerrain && urbanTopology.multiHexKeys.has(`${c},${r}`);
           if (!isMergedTile) {
-            ctx.strokeStyle = !inER
-              ? "rgba(255, 255, 255, 0.06)"
-              : isTerrain
-              ? "rgba(255, 255, 255, 0.13)"
-              : "rgba(255, 255, 255, 0.16)";
-            ctx.lineWidth = R >= 14 ? 0.85 : 0.65;
+            if (!inER) {
+              ctx.strokeStyle = "rgba(16, 24, 34, 0.14)";
+              ctx.lineWidth = R >= 14 ? 0.75 : 0.55;
+            } else if (isTerrain) {
+              ctx.strokeStyle = "rgba(42, 34, 20, 0.12)";
+              ctx.lineWidth = R >= 14 ? 0.8 : 0.6;
+            } else {
+              ctx.strokeStyle = "rgba(255, 255, 255, 0.11)";
+              ctx.lineWidth = R >= 14 ? 0.75 : 0.55;
+            }
             traceHex(sx, sy, R);
             ctx.stroke();
           }
@@ -957,7 +1057,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         ctx.restore();
       }
 
-      // 3. Costa adriatica con anelli batimetrici turchesi concentrici e riva sabbiosa
+      // 3. Riva sabbiosa e linea di costa pulita sopra la terraferma
       ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -968,17 +1068,11 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         ctx.moveTo(sx0, sy0);
         ctx.lineTo(sx1, sy1);
       }
-      ctx.strokeStyle = "rgba(88, 178, 222, 0.28)";
-      ctx.lineWidth = Math.max(7.5, R * 0.82);
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(165, 226, 248, 0.34)";
-      ctx.lineWidth = Math.max(4.2, R * 0.44);
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(46, 38, 26, 0.56)";
-      ctx.lineWidth = Math.max(2.6, R * 0.24);
+      ctx.strokeStyle = "rgba(44, 34, 22, 0.48)";
+      ctx.lineWidth = Math.max(2.6, R * 0.23);
       ctx.stroke();
       ctx.strokeStyle = "#d9c589";
-      ctx.lineWidth = Math.max(1.5, R * 0.14);
+      ctx.lineWidth = Math.max(1.6, R * 0.15);
       ctx.stroke();
       ctx.restore();
 
@@ -1061,104 +1155,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         ctx.restore();
       }
 
-      // 4b. Radura urbana morbida stile Carcassonne (senza mura: bordo sfumato verso la campagna + ponti sabbiosi e stradine crema)
-      if (isTerrain && R >= 4.6) {
-        ctx.save();
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-
-        // Passata 1: alone morbido di transizione tra prato/campi e terra battuta del borgo
-        for (const br of urbanTopology.urbanBridges) {
-          const [sx0, sy0] = boardToScreen(br.x0, br.y0);
-          const [sx1, sy1] = boardToScreen(br.x1, br.y1);
-          if (Math.max(sx0, sx1) < -R * 2 || Math.min(sx0, sx1) > size.w + R * 2) continue;
-          if (Math.max(sy0, sy1) < -R * 2 || Math.min(sy0, sy1) > size.h + R * 2) continue;
-          ctx.strokeStyle = br.isStone ? "rgba(182, 174, 142, 0.44)" : "rgba(162, 140, 92, 0.46)";
-          ctx.lineWidth = 1.56 * R;
-          ctx.beginPath();
-          ctx.moveTo(sx0, sy0);
-          ctx.lineTo(sx1, sy1);
-          ctx.stroke();
-        }
-        for (const sp of urbanTopology.urbanHexSpots) {
-          const [sx, sy] = boardToScreen(sp.gx, sp.gy);
-          if (sx < -R * 2 || sx > size.w + R * 2 || sy < -R * 2 || sy > size.h + R * 2) continue;
-          ctx.fillStyle = sp.isStone ? "rgba(182, 174, 142, 0.44)" : "rgba(162, 140, 92, 0.46)";
-          ctx.beginPath();
-          ctx.arc(sx, sy, (sp.rad + 0.14) * R, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        // Passata 2: terreno caldo sabbioso/ocra del tessuto urbano fuso
-        for (const br of urbanTopology.urbanBridges) {
-          const [sx0, sx1] = [boardToScreen(br.x0, br.y0), boardToScreen(br.x1, br.y1)];
-          if (Math.max(sx0[0], sx1[0]) < -R * 2 || Math.min(sx0[0], sx1[0]) > size.w + R * 2) continue;
-          if (Math.max(sx0[1], sx1[1]) < -R * 2 || Math.min(sx0[1], sx1[1]) > size.h + R * 2) continue;
-          ctx.strokeStyle = br.isStone ? "rgba(206, 196, 168, 0.86)" : "rgba(196, 164, 114, 0.88)";
-          ctx.lineWidth = 1.32 * R;
-          ctx.beginPath();
-          ctx.moveTo(sx0[0], sx0[1]);
-          ctx.lineTo(sx1[0], sx1[1]);
-          ctx.stroke();
-        }
-        for (const sp of urbanTopology.urbanHexSpots) {
-          const [sx, sy] = boardToScreen(sp.gx, sp.gy);
-          if (sx < -R * 2 || sx > size.w + R * 2 || sy < -R * 2 || sy > size.h + R * 2) continue;
-          ctx.fillStyle = sp.isStone ? "rgba(206, 196, 168, 0.86)" : "rgba(196, 164, 114, 0.88)";
-          ctx.beginPath();
-          ctx.arc(sx, sy, sp.rad * R, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        // Passata 3: cuore chiaro ocra-crema sotto le casette
-        for (const br of urbanTopology.urbanBridges) {
-          const [sx0, sx1] = [boardToScreen(br.x0, br.y0), boardToScreen(br.x1, br.y1)];
-          if (Math.max(sx0[0], sx1[0]) < -R * 2 || Math.min(sx0[0], sx1[0]) > size.w + R * 2) continue;
-          if (Math.max(sx0[1], sx1[1]) < -R * 2 || Math.min(sx0[1], sx1[1]) > size.h + R * 2) continue;
-          ctx.strokeStyle = br.isStone ? "rgba(224, 215, 190, 0.90)" : "rgba(216, 188, 138, 0.90)";
-          ctx.lineWidth = 0.98 * R;
-          ctx.beginPath();
-          ctx.moveTo(sx0[0], sx0[1]);
-          ctx.lineTo(sx1[0], sx1[1]);
-          ctx.stroke();
-        }
-        for (const sp of urbanTopology.urbanHexSpots) {
-          const [sx, sy] = boardToScreen(sp.gx, sp.gy);
-          if (sx < -R * 2 || sx > size.w + R * 2 || sy < -R * 2 || sy > size.h + R * 2) continue;
-          ctx.fillStyle = sp.isStone ? "rgba(224, 215, 190, 0.90)" : "rgba(216, 188, 138, 0.90)";
-          ctx.beginPath();
-          ctx.arc(sx, sy, sp.rad * 0.74 * R, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        // Passata 4: stradine crema sinuose stile Carcassonne che uniscono le casette
-        if (R >= 7.5 && urbanTopology.urbanBridges.length > 0) {
-          ctx.beginPath();
-          for (const br of urbanTopology.urbanBridges) {
-            const [sx0, sy0] = boardToScreen(br.x0, br.y0);
-            const [sx1, sy1] = boardToScreen(br.x1, br.y1);
-            if (Math.max(sx0, sx1) < -R * 2 || Math.min(sx0, sx1) > size.w + R * 2) continue;
-            if (Math.max(sy0, sy1) < -R * 2 || Math.min(sy0, sy1) > size.h + R * 2) continue;
-            const mx = (sx0 + sx1) * 0.5;
-            const my = (sy0 + sy1) * 0.5;
-            const dx = sx1 - sx0;
-            const dy = sy1 - sy0;
-            const sway = ((br.seed % 2 === 0 ? 1 : -1) * 0.12);
-            ctx.moveTo(sx0, sy0);
-            ctx.quadraticCurveTo(mx - dy * sway, my + dx * sway, sx1, sy1);
-          }
-          ctx.strokeStyle = "rgba(136, 112, 74, 0.52)";
-          ctx.lineWidth = Math.max(2.2, R * 0.16);
-          ctx.stroke();
-          ctx.strokeStyle = "rgba(244, 232, 202, 0.88)";
-          ctx.lineWidth = Math.max(1.3, R * 0.095);
-          ctx.stroke();
-        }
-
-        ctx.restore();
-      }
-
-      // 5a. Sprite naturalistici 2.5D ordinati riga-per-riga
+      // 5a. Sprite naturalistici 2.5D ordinati riga-per-riga (sotto strade/ferrovie)
       const pickVar = (arr: HTMLCanvasElement[], seedVal: number) =>
         arr[Math.abs(seedVal) % arr.length];
 
@@ -1276,56 +1273,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         }
       }
 
-      // 5b. Casette, cespugli e monumenti Carcassonne ordinati globalmente per Y (anche a cavallo fra esagoni!)
-      if (R >= 5.0) {
-        const colsTotal = data.grid.cols;
-        for (const it of urbanTopology.sceneItems) {
-          if (R < it.minR) continue;
-          if (!isTerrain) {
-            if (!it.showInLens) continue;
-            if (dimmedSet?.has(it.row * colsTotal + it.col)) continue;
-          }
-          const [sx, sy] = boardToScreen(it.gx, it.gy);
-          const sw = R * it.scale;
-          if (sx < -sw || sx > size.w + sw || sy < -sw || sy > size.h + sw) continue;
-
-          let sprite: HTMLCanvasElement;
-          switch (it.kind) {
-            case "landmark_bologna":
-              sprite = artAtlas.sprites.landmarkBologna;
-              break;
-            case "landmark_historic":
-              sprite = pickVar(artAtlas.sprites.landmarkHistoric, it.varSeed);
-              break;
-            case "landmark_borgo_stone":
-              sprite = pickVar(artAtlas.sprites.landmarkBorgoStone, it.varSeed);
-              break;
-            case "landmark_borgo_plain":
-              sprite = pickVar(artAtlas.sprites.landmarkBorgoPlain, it.varSeed);
-              break;
-            case "house_stone":
-              sprite = pickVar(artAtlas.sprites.cozyHouseStone, it.varSeed);
-              break;
-            case "bush":
-              sprite = pickVar(artAtlas.sprites.cozyBush, it.varSeed);
-              break;
-            default:
-              sprite = pickVar(artAtlas.sprites.cozyHouseBrick, it.varSeed);
-              break;
-          }
-
-          if (!isTerrain && it.lensAlpha < 0.99) {
-            ctx.save();
-            ctx.globalAlpha = it.lensAlpha;
-            ctx.drawImage(sprite, sx - sw * 0.5, sy - sw * 0.58, sw, sw);
-            ctx.restore();
-          } else {
-            ctx.drawImage(sprite, sx - sw * 0.5, sy - sw * 0.58, sw, sw);
-          }
-        }
-      }
-
-      // 6. Strade gerarchiche (Locali, Statali, Autostrade con svincoli a Y curvi e scudetti) e Ferrovie
+      // 6. Strade gerarchiche base (Locali, Statali, Autostrade con svincoli a Y curvi) e Ferrovie base
       if (layers.roads) {
         const traceGroup = (arr: RoadPolyline[]) => {
           ctx.beginPath();
@@ -1399,8 +1347,211 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           }
         }
 
-        // Scudetti verdi autostradali italiani (solo a zoom medio-alto, mai sopra città o altri scudetti)
-        if (R >= 13.5 && roadGroups.motorwayAnchors.length > 0) {
+        ctx.restore();
+      }
+
+      if (layers.railways) {
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        for (const rw of data.overlays.railways) {
+          const isCtx = rw.k === "ctx";
+          const isAv = rw.k === "av";
+          const isMain = rw.k === "main";
+          ctx.beginPath();
+          traceSmoothPolyline(rw.p);
+          ctx.strokeStyle = isCtx
+            ? "rgba(36, 32, 28, 0.40)"
+            : isAv
+            ? "rgba(68, 26, 24, 0.88)"
+            : "rgba(32, 28, 24, 0.78)";
+          ctx.lineWidth = isCtx
+            ? Math.max(1.1, R * 0.08)
+            : isAv
+            ? Math.max(2.2, R * 0.165)
+            : isMain
+            ? Math.max(1.8, R * 0.13)
+            : Math.max(1.4, R * 0.105);
+          ctx.setLineDash([]);
+          ctx.stroke();
+
+          // Binario stile carta topografica (accento bordeaux-rame su AV, avorio su altre linee ER)
+          ctx.strokeStyle = isCtx
+            ? "rgba(210, 204, 192, 0.42)"
+            : isAv
+            ? "#f7cfc4"
+            : "rgba(232, 224, 206, 0.74)";
+          ctx.lineWidth = isAv ? Math.max(1.05, R * 0.075) : Math.max(0.8, R * 0.055);
+          const dashLen = isAv ? Math.max(4.5, R * 0.40) : Math.max(3.5, R * 0.34);
+          ctx.setLineDash([dashLen, dashLen]);
+          ctx.stroke();
+
+          if (!isCtx && R >= 10) {
+            ctx.strokeStyle = isAv ? "rgba(184, 66, 56, 0.72)" : "rgba(32, 28, 24, 0.65)";
+            ctx.lineWidth = Math.max(2.6, R * 0.21);
+            ctx.setLineDash([1.1, Math.max(3.6, R * 0.30)]);
+            ctx.stroke();
+          }
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // 6c. Radura urbana morbida stile Carcassonne (sopra fiumi, strade e ferrovie nelle aree urbane)
+      if (isTerrain && R >= 4.6) {
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Passata 1: alone morbido di transizione tra prato/campi e terra battuta del borgo
+        for (const br of urbanTopology.urbanBridges) {
+          const [sx0, sy0] = boardToScreen(br.x0, br.y0);
+          const [sx1, sy1] = boardToScreen(br.x1, br.y1);
+          if (Math.max(sx0, sx1) < -R * 2 || Math.min(sx0, sx1) > size.w + R * 2) continue;
+          if (Math.max(sy0, sy1) < -R * 2 || Math.min(sy0, sy1) > size.h + R * 2) continue;
+          ctx.strokeStyle = br.isStone ? "rgba(182, 174, 142, 0.44)" : "rgba(162, 140, 92, 0.46)";
+          ctx.lineWidth = 1.56 * R;
+          ctx.beginPath();
+          ctx.moveTo(sx0, sy0);
+          ctx.lineTo(sx1, sy1);
+          ctx.stroke();
+        }
+        for (const sp of urbanTopology.urbanHexSpots) {
+          const [sx, sy] = boardToScreen(sp.gx, sp.gy);
+          if (sx < -R * 2 || sx > size.w + R * 2 || sy < -R * 2 || sy > size.h + R * 2) continue;
+          ctx.fillStyle = sp.isStone ? "rgba(182, 174, 142, 0.44)" : "rgba(162, 140, 92, 0.46)";
+          ctx.beginPath();
+          ctx.arc(sx, sy, (sp.rad + 0.14) * R, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Passata 2: terreno caldo sabbioso/ocra del tessuto urbano fuso
+        for (const br of urbanTopology.urbanBridges) {
+          const [sx0, sx1] = [boardToScreen(br.x0, br.y0), boardToScreen(br.x1, br.y1)];
+          if (Math.max(sx0[0], sx1[0]) < -R * 2 || Math.min(sx0[0], sx1[0]) > size.w + R * 2) continue;
+          if (Math.max(sx0[1], sx1[1]) < -R * 2 || Math.min(sx0[1], sx1[1]) > size.h + R * 2) continue;
+          ctx.strokeStyle = br.isStone ? "rgba(206, 196, 168, 0.86)" : "rgba(196, 164, 114, 0.88)";
+          ctx.lineWidth = 1.32 * R;
+          ctx.beginPath();
+          ctx.moveTo(sx0[0], sx0[1]);
+          ctx.lineTo(sx1[0], sx1[1]);
+          ctx.stroke();
+        }
+        for (const sp of urbanTopology.urbanHexSpots) {
+          const [sx, sy] = boardToScreen(sp.gx, sp.gy);
+          if (sx < -R * 2 || sx > size.w + R * 2 || sy < -R * 2 || sy > size.h + R * 2) continue;
+          ctx.fillStyle = sp.isStone ? "rgba(206, 196, 168, 0.86)" : "rgba(196, 164, 114, 0.88)";
+          ctx.beginPath();
+          ctx.arc(sx, sy, sp.rad * R, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Passata 3: cuore chiaro ocra-crema sotto le casette
+        for (const br of urbanTopology.urbanBridges) {
+          const [sx0, sx1] = [boardToScreen(br.x0, br.y0), boardToScreen(br.x1, br.y1)];
+          if (Math.max(sx0[0], sx1[0]) < -R * 2 || Math.min(sx0[0], sx1[0]) > size.w + R * 2) continue;
+          if (Math.max(sx0[1], sx1[1]) < -R * 2 || Math.min(sx0[1], sx1[1]) > size.h + R * 2) continue;
+          ctx.strokeStyle = br.isStone ? "rgba(224, 215, 190, 0.90)" : "rgba(216, 188, 138, 0.90)";
+          ctx.lineWidth = 0.98 * R;
+          ctx.beginPath();
+          ctx.moveTo(sx0[0], sx0[1]);
+          ctx.lineTo(sx1[0], sx1[1]);
+          ctx.stroke();
+        }
+        for (const sp of urbanTopology.urbanHexSpots) {
+          const [sx, sy] = boardToScreen(sp.gx, sp.gy);
+          if (sx < -R * 2 || sx > size.w + R * 2 || sy < -R * 2 || sy > size.h + R * 2) continue;
+          ctx.fillStyle = sp.isStone ? "rgba(224, 215, 190, 0.90)" : "rgba(216, 188, 138, 0.90)";
+          ctx.beginPath();
+          ctx.arc(sx, sy, sp.rad * 0.74 * R, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Passata 4: stradine crema sinuose stile Carcassonne che uniscono le casette
+        if (R >= 7.5 && urbanTopology.urbanBridges.length > 0) {
+          ctx.beginPath();
+          for (const br of urbanTopology.urbanBridges) {
+            const [sx0, sy0] = boardToScreen(br.x0, br.y0);
+            const [sx1, sy1] = boardToScreen(br.x1, br.y1);
+            if (Math.max(sx0, sx1) < -R * 2 || Math.min(sx0, sx1) > size.w + R * 2) continue;
+            if (Math.max(sy0, sy1) < -R * 2 || Math.min(sy0, sy1) > size.h + R * 2) continue;
+            const mx = (sx0 + sx1) * 0.5;
+            const my = (sy0 + sy1) * 0.5;
+            const dx = sx1 - sx0;
+            const dy = sy1 - sy0;
+            const sway = ((br.seed % 2 === 0 ? 1 : -1) * 0.12);
+            ctx.moveTo(sx0, sy0);
+            ctx.quadraticCurveTo(mx - dy * sway, my + dx * sway, sx1, sy1);
+          }
+          ctx.strokeStyle = "rgba(136, 112, 74, 0.52)";
+          ctx.lineWidth = Math.max(2.2, R * 0.16);
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(244, 232, 202, 0.88)";
+          ctx.lineWidth = Math.max(1.3, R * 0.095);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // 6d. Casette, cespugli e monumenti Carcassonne ordinati globalmente per Y (sopra strade, ferrovie e fiumi!)
+      if (R >= 5.0) {
+        const colsTotal = data.grid.cols;
+        for (const it of urbanTopology.sceneItems) {
+          if (R < it.minR) continue;
+          if (!isTerrain) {
+            if (!it.showInLens) continue;
+            if (dimmedSet?.has(it.row * colsTotal + it.col)) continue;
+          }
+          const [sx, sy] = boardToScreen(it.gx, it.gy);
+          const sw = R * it.scale;
+          if (sx < -sw || sx > size.w + sw || sy < -sw || sy > size.h + sw) continue;
+
+          let sprite: HTMLCanvasElement;
+          switch (it.kind) {
+            case "landmark_bologna":
+              sprite = artAtlas.sprites.landmarkBologna;
+              break;
+            case "landmark_historic":
+              sprite = pickVar(artAtlas.sprites.landmarkHistoric, it.varSeed);
+              break;
+            case "landmark_borgo_stone":
+              sprite = pickVar(artAtlas.sprites.landmarkBorgoStone, it.varSeed);
+              break;
+            case "landmark_borgo_plain":
+              sprite = pickVar(artAtlas.sprites.landmarkBorgoPlain, it.varSeed);
+              break;
+            case "house_stone":
+              sprite = pickVar(artAtlas.sprites.cozyHouseStone, it.varSeed);
+              break;
+            case "bush":
+              sprite = pickVar(artAtlas.sprites.cozyBush, it.varSeed);
+              break;
+            default:
+              sprite = pickVar(artAtlas.sprites.cozyHouseBrick, it.varSeed);
+              break;
+          }
+
+          if (!isTerrain && it.lensAlpha < 0.99) {
+            ctx.save();
+            ctx.globalAlpha = it.lensAlpha;
+            ctx.drawImage(sprite, sx - sw * 0.5, sy - sw * 0.58, sw, sw);
+            ctx.restore();
+          } else {
+            ctx.drawImage(sprite, sx - sw * 0.5, sy - sw * 0.58, sw, sw);
+          }
+        }
+      }
+
+      // 6e. Scudetti autostradali + evidenziazione attiva di strada/ferrovia selezionata (sopra le aree urbane)
+      if (layers.roads) {
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Scudetti verdi autostradali italiani (visibili a zoom medio-alto, o sempre se l'autostrada è selezionata)
+        const placedShieldRects: MotorwayShieldRect[] = [];
+        if ((R >= 13.5 || selectedRoadCode) && roadGroups.motorwayAnchors.length > 0) {
           ctx.font = "700 9px system-ui, -apple-system, sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
@@ -1413,10 +1564,12 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           const placedShields: [number, number][] = [];
 
           for (const a of roadGroups.motorwayAnchors) {
+            const isSelShield = a.label === selectedRoadCode;
+            if (R < 13.5 && !isSelShield) continue;
             const [sx, sy] = boardToScreen(a.gx, a.gy);
             if (sx < 26 || sx > size.w - 26 || sy < 20 || sy > size.h - 20) continue;
             if (placedShields.some(([px, py]) => Math.hypot(sx - px, sy - py) < 110)) continue;
-            if (sllScreen.some(([cx, cy]) => Math.hypot(sx - cx, sy - cy) < 42)) continue;
+            if (!isSelShield && sllScreen.some(([cx, cy]) => Math.hypot(sx - cx, sy - cy) < 42)) continue;
             placedShields.push([sx, sy]);
 
             const tw = ctx.measureText(a.label).width;
@@ -1424,9 +1577,9 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
             const bh = 14;
             const rx = sx - bw * 0.5;
             const ry = sy - bh * 0.5;
-            ctx.fillStyle = "#1f6f43";
-            ctx.strokeStyle = "#eef6ee";
-            ctx.lineWidth = 1;
+            ctx.fillStyle = isSelShield ? "#185d38" : "#1f6f43";
+            ctx.strokeStyle = isSelShield ? "#ffe588" : "#eef6ee";
+            ctx.lineWidth = isSelShield ? 1.6 : 1;
             ctx.beginPath();
             ctx.roundRect(rx, ry, bw, bh, 3.5);
             ctx.fill();
@@ -1434,34 +1587,62 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
 
             ctx.fillStyle = "#ffffff";
             ctx.fillText(a.label, sx, sy + 0.5);
+            placedShieldRects.push({ code: a.label, x: rx, y: ry, w: bw, h: bh });
           }
         }
+        shieldRectsRef.current = placedShieldRects;
 
+        if (selectedRoadCode) {
+          const selRoads = data.overlays.roads.filter((r) => r.l === selectedRoadCode);
+          if (selRoads.length > 0) {
+            ctx.beginPath();
+            for (const sr of selRoads) traceSmoothPolyline(sr.p);
+            ctx.strokeStyle = "rgba(255, 198, 64, 0.36)";
+            ctx.lineWidth = Math.max(9, R * 0.80);
+            ctx.stroke();
+            ctx.strokeStyle = "#3a2208";
+            ctx.lineWidth = Math.max(4.4, R * 0.40);
+            ctx.stroke();
+            ctx.strokeStyle = "#ffd15c";
+            ctx.lineWidth = Math.max(2.6, R * 0.23);
+            ctx.stroke();
+            ctx.strokeStyle = "#fff8dc";
+            ctx.lineWidth = Math.max(0.9, R * 0.065);
+            ctx.stroke();
+          }
+        }
         ctx.restore();
+      } else {
+        shieldRectsRef.current = [];
       }
 
-      if (layers.railways) {
-        ctx.save();
-        for (const line of data.overlays.railways) {
+      if (layers.railways && selectedRailId) {
+        const selRails = data.overlays.railways.filter((rw) => rw.id === selectedRailId);
+        if (selRails.length > 0) {
+          const isAvSel = selRails.some((rw) => rw.k === "av");
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
           ctx.beginPath();
-          for (let i = 0; i < line.length; i++) {
-            const [sx, sy] = boardToScreen(line[i][0], line[i][1]);
-            if (i === 0) ctx.moveTo(sx, sy);
-            else ctx.lineTo(sx, sy);
-          }
-          ctx.strokeStyle = "rgba(42, 38, 34, 0.85)";
-          ctx.lineWidth = Math.max(1.2, R * 0.1);
+          for (const rw of selRails) traceSmoothPolyline(rw.p);
+          ctx.strokeStyle = isAvSel
+            ? "rgba(255, 108, 86, 0.36)"
+            : "rgba(164, 138, 255, 0.34)";
+          ctx.lineWidth = Math.max(9, R * 0.78);
+          ctx.stroke();
+          ctx.strokeStyle = "#1c1328";
+          ctx.lineWidth = Math.max(4.2, R * 0.36);
+          ctx.stroke();
+          ctx.strokeStyle = isAvSel ? "#ff7b6b" : "#b8a0ff";
+          ctx.lineWidth = Math.max(2.4, R * 0.20);
+          ctx.stroke();
+          ctx.strokeStyle = "#fff6e8";
+          ctx.lineWidth = Math.max(0.95, R * 0.065);
+          ctx.setLineDash([5, 4]);
+          ctx.stroke();
           ctx.setLineDash([]);
-          ctx.stroke();
-
-          // Traversine perpendicolari lungo il binario
-          ctx.strokeStyle = "rgba(38, 32, 26, 0.88)";
-          ctx.lineWidth = Math.max(2.6, R * 0.2);
-          ctx.setLineDash([1.3, Math.max(3.2, R * 0.28)]);
-          ctx.stroke();
+          ctx.restore();
         }
-        ctx.setLineDash([]);
-        ctx.restore();
       }
 
       // 6a. Bacino idrografico del fiume selezionato (sotto l'evidenziazione dell'asta)
@@ -1581,7 +1762,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       }
       ctx.restore();
 
-      // 8. Nastro di confine Civilization continuo attorno all'Emilia-Romagna
+      // 8. Nastro di confine Civilization continuo attorno all'Emilia-Romagna con ombra di stacco
       ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -1592,6 +1773,9 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         ctx.moveTo(sx0, sy0);
         ctx.lineTo(sx1, sy1);
       }
+      ctx.strokeStyle = "rgba(6, 12, 20, 0.44)";
+      ctx.lineWidth = Math.max(8, R * 0.75);
+      ctx.stroke();
       ctx.strokeStyle = "rgba(232, 192, 92, 0.42)";
       ctx.lineWidth = Math.max(4.5, R * 0.4);
       ctx.stroke();
@@ -1704,40 +1888,30 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         ctx.restore();
       }
 
-      // 9. In Vista Città: Placche esagonali dei Distretti schematici
+      // 9. In Vista Città: Placche esagonali dei Distretti schematici con glifi vettoriali
       if (selectedComuneIdx === null && cityView && selectedSllIdx !== null) {
         const activeCity = data.slls[selectedSllIdx];
         if (activeCity) {
-          // Placche esagonali dei Distretti schematici
           for (const dist of activeCity.districts) {
             const [gx, gy] = hexToBoard(dist.col, dist.row);
             const [sx, sy] = boardToScreen(gx, gy);
-            const pr = Math.max(11, Math.min(18, R * 0.72));
+            const pr = Math.max(11.5, Math.min(18.5, R * 0.74));
+            ctx.save();
+            ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+            ctx.shadowBlur = 6;
+            ctx.shadowOffsetY = 2;
             traceHex(sx, sy, pr);
             ctx.fillStyle = dist.color;
             ctx.fill();
-            ctx.strokeStyle = "#f5e6c4";
-            ctx.lineWidth = 1.8;
+            ctx.shadowColor = "transparent";
+            ctx.strokeStyle = "#121a26";
+            ctx.lineWidth = 2.6;
             ctx.stroke();
-            ctx.fillStyle = "#ffffff";
-            ctx.font = `700 ${Math.round(pr * 0.85)}px Inter, sans-serif`;
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            const glyph =
-              dist.id === "industrial"
-                ? "⚙"
-                : dist.id === "campus"
-                ? "🎓"
-                : dist.id === "harbor"
-                ? "⚓"
-                : dist.id === "tourism"
-                ? "☀"
-                : dist.id === "theater"
-                ? "🎭"
-                : dist.id === "finance"
-                ? "🪙"
-                : "⚡";
-            ctx.fillText(glyph, sx, sy + 1);
+            ctx.strokeStyle = "#f5e6c4";
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+            ctx.restore();
+            drawDistrictGlyph(ctx, dist.id, sx, sy, pr * 0.52, "#ffffff");
           }
         }
       }
@@ -1828,19 +2002,18 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           } else {
             const [sx, sy] = boardToScreen(w.gx, w.gy);
             ctx.save();
+            ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
+            ctx.shadowBlur = 5;
             ctx.beginPath();
             ctx.arc(sx, sy, 9.5, 0, Math.PI * 2);
             ctx.fillStyle = "#183824";
             ctx.fill();
+            ctx.shadowColor = "transparent";
             ctx.strokeStyle = "#6fcf97";
             ctx.lineWidth = 1.6;
             ctx.stroke();
-            ctx.fillStyle = "#f8eed6";
-            ctx.font = "11px sans-serif";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText("🌲", sx, sy + 0.5);
             ctx.restore();
+            drawParkTreeGlyph(ctx, sx, sy, 5.8, "#b8f7cd");
           }
         }
       }
@@ -1849,20 +2022,61 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       if (layers.hubs) {
         for (const hb of data.overlays.hubs) {
           const [sx, sy] = boardToScreen(hb.gx, hb.gy);
+          const isSelHub = selectedHubId === hb.id;
           ctx.save();
+          if (isSelHub) {
+            ctx.strokeStyle = "rgba(108, 212, 255, 0.42)";
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 14.5, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.strokeStyle = "#ffe588";
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 13, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.shadowColor = "rgba(0, 0, 0, 0.52)";
+          ctx.shadowBlur = 5;
+          ctx.shadowOffsetY = 1.5;
+          const grad = ctx.createLinearGradient(sx, sy - 9, sx, sy + 9);
+          grad.addColorStop(0, isSelHub ? "#24547e" : "#1d3854");
+          grad.addColorStop(1, "#0f1e30");
           ctx.beginPath();
-          ctx.arc(sx, sy, 9, 0, Math.PI * 2);
-          ctx.fillStyle = "#14273b";
+          ctx.arc(sx, sy, isSelHub ? 10.5 : 9.5, 0, Math.PI * 2);
+          ctx.fillStyle = grad;
           ctx.fill();
-          ctx.strokeStyle = "#5fa8e0";
-          ctx.lineWidth = 1.5;
+          ctx.shadowColor = "transparent";
+          ctx.strokeStyle = isSelHub ? "#ffe588" : "#6bb6ee";
+          ctx.lineWidth = isSelHub ? 1.8 : 1.5;
           ctx.stroke();
-          ctx.fillStyle = "#eaf5ff";
-          ctx.font = "10.5px sans-serif";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(hb.kind === "port" ? "⚓" : "✈", sx, sy + 0.5);
           ctx.restore();
+          if (hb.kind === "port") {
+            drawPortGlyph(ctx, sx, sy, 5.5, "#eaf5ff");
+          } else {
+            drawAirportGlyph(ctx, sx, sy, 5.8, "#eaf5ff");
+          }
+          if (isSelHub || R >= 14) {
+            ctx.save();
+            ctx.font = "700 9.5px Inter, sans-serif";
+            const tw = ctx.measureText(hb.code).width;
+            const pw = tw + 10;
+            const ph = 14;
+            const px = sx - pw * 0.5;
+            const py = sy + 12.5;
+            ctx.fillStyle = isSelHub ? "rgba(14, 34, 54, 0.96)" : "rgba(12, 22, 34, 0.86)";
+            ctx.strokeStyle = isSelHub ? "#ffe588" : "rgba(107, 182, 238, 0.72)";
+            ctx.lineWidth = isSelHub ? 1.3 : 1;
+            ctx.beginPath();
+            ctx.roundRect(px, py, pw, ph, 7);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = isSelHub ? "#ffffff" : "#d8eeff";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(hb.code, sx, py + ph * 0.5 + 0.4);
+            ctx.restore();
+          }
         }
       }
 
@@ -1870,23 +2084,35 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         for (const res of data.overlays.resources) {
           const [sx, sy] = boardToScreen(res.gx, res.gy);
           ctx.save();
+          ctx.shadowColor = "rgba(0, 0, 0, 0.52)";
+          ctx.shadowBlur = 5;
+          ctx.shadowOffsetY = 1.5;
+          const grad = ctx.createLinearGradient(sx, sy - 9, sx, sy + 9);
+          if (res.fuel === "hydro") {
+            grad.addColorStop(0, "#154666");
+            grad.addColorStop(1, "#0b2438");
+          } else {
+            grad.addColorStop(0, "#56291a");
+            grad.addColorStop(1, "#2c140c");
+          }
           ctx.beginPath();
-          ctx.arc(sx, sy, 9, 0, Math.PI * 2);
-          ctx.fillStyle = res.fuel === "hydro" ? "#10324a" : "#3d1e14";
+          ctx.arc(sx, sy, 9.5, 0, Math.PI * 2);
+          ctx.fillStyle = grad;
           ctx.fill();
+          ctx.shadowColor = "transparent";
           ctx.strokeStyle = res.fuel === "hydro" ? "#4fc3f7" : "#ff9852";
-          ctx.lineWidth = 1.6;
+          ctx.lineWidth = 1.5;
           ctx.stroke();
-          ctx.fillStyle = "#ffffff";
-          ctx.font = "10px sans-serif";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(res.fuel === "hydro" ? "💧" : "🔥", sx, sy + 0.5);
           ctx.restore();
+          if (res.fuel === "hydro") {
+            drawHydroGlyph(ctx, sx, sy, 5.5, "#bfefff");
+          } else {
+            drawThermalGlyph(ctx, sx, sy, 5.6, "#ffd28a");
+          }
         }
       }
 
-      // 11. Esagono selezionato evidenziato in oro (hover gestito dal secondo canvas overlay)
+      // 11. Esagono selezionato evidenziato in oro (con sotto-contorno scuro ad alto contrasto)
       if (selectedHexKey) {
         const [pc, pr] = selectedHexKey.split(",").map(Number);
         const ph = getHexAt(pc, pr);
@@ -1894,10 +2120,27 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           const [gx, gy] = hexToBoard(ph[HEX_IDX.COL], ph[HEX_IDX.ROW]);
           const [sx, sy] = boardToScreen(gx, gy);
           traceHex(sx, sy, R);
+          ctx.strokeStyle = "rgba(12, 18, 28, 0.75)";
+          ctx.lineWidth = 4.4;
+          ctx.stroke();
           ctx.strokeStyle = "#ffe484";
-          ctx.lineWidth = 2.8;
+          ctx.lineWidth = 2.4;
           ctx.stroke();
         }
+      }
+
+      // 11b. Leggera vignettatura cartografica perimetrale prima di Banner ed etichette
+      {
+        const cxV = size.w * 0.5;
+        const cyV = size.h * 0.5;
+        const rInner = Math.min(size.w, size.h) * 0.36;
+        const rOuter = Math.hypot(cxV, cyV) * 1.04;
+        const vig = ctx.createRadialGradient(cxV, cyV, rInner, cxV, cyV, rOuter);
+        vig.addColorStop(0, "rgba(8, 14, 24, 0)");
+        vig.addColorStop(0.72, "rgba(8, 14, 24, 0.06)");
+        vig.addColorStop(1, "rgba(8, 14, 24, 0.26)");
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, size.w, size.h);
       }
 
       // 12. TARGHE CITTÀ (CITY BANNERS) IN PURO STILE CIVILIZATION VI!
@@ -1952,7 +2195,8 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         const bw = Math.max(126, nameW + 78);
         const bh = 23;
         const bx = sx - bw * 0.5;
-        let by = sy - R * 0.55 - bh;
+        const defaultBy = sy - R * 0.55 - bh;
+        let by = defaultBy;
 
         // Solleva la targa sopra l'eventuale monumento UNESCO così il monumento resta al centro città e visibile
         for (const wb of wonderScreenBoxes) {
@@ -1980,6 +2224,20 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
 
         placedBanners.push({ sllIdx: city.idx, x: bx, y: by, w: bw, h: bh });
 
+        // Se il banner è sollevato sopra una Meraviglia UNESCO, disegna un sottile connettore al capoluogo
+        if (by < defaultBy - 2) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(244, 205, 104, 0.52)";
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([2.5, 2.5]);
+          ctx.beginPath();
+          ctx.moveTo(sx, by + bh);
+          ctx.lineTo(sx, sy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+
         // Icona centro città sull'esagono capoluogo solo a zoom panoramico (a zoom ravvicinato lascia visibile rocca/borgo)
         if (R < 13) {
           ctx.fillStyle = "rgba(238, 224, 192, 0.92)";
@@ -1991,18 +2249,44 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           ctx.stroke();
         }
 
-        // Capsula principale scura bordata oro (o ciano se attiva in Vista Città)
+        // Capsula principale con gradiente scuro e filetto superiore luminoso
         ctx.save();
         ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
         ctx.shadowBlur = 8;
         ctx.shadowOffsetY = 2;
-        ctx.fillStyle = isSelected ? "#16293d" : "rgba(15, 23, 35, 0.94)";
+        const capGrad = ctx.createLinearGradient(bx, by, bx, by + bh);
+        if (isSelected) {
+          capGrad.addColorStop(0, "#1e3750");
+          capGrad.addColorStop(1, "#112234");
+        } else {
+          capGrad.addColorStop(0, "rgba(27, 43, 62, 0.96)");
+          capGrad.addColorStop(1, "rgba(13, 22, 34, 0.96)");
+        }
+        ctx.fillStyle = capGrad;
         ctx.strokeStyle = isSelected ? "#5ce6ff" : "#c9a45c";
-        ctx.lineWidth = isSelected ? 1.8 : 1.2;
+        ctx.lineWidth = isSelected ? 1.8 : 1.25;
         ctx.beginPath();
         ctx.roundRect(bx, by, bw, bh, 11.5);
         ctx.fill();
         ctx.stroke();
+
+        // Sottile inner highlight superiore + doppio bordo discreto per metropoli (>= 500k)
+        ctx.shadowColor = "transparent";
+        ctx.strokeStyle = "rgba(255, 244, 212, 0.14)";
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.roundRect(bx + 1, by + 1, bw - 2, bh - 2, 10.5);
+        ctx.stroke();
+
+        if (city.pop >= 500_000) {
+          ctx.strokeStyle = isSelected
+            ? "rgba(92, 230, 255, 0.42)"
+            : "rgba(244, 205, 104, 0.45)";
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.roundRect(bx - 2, by - 2, bw + 4, bh + 4, 13);
+          ctx.stroke();
+        }
         ctx.restore();
 
         // Scudo popolazione colorato a sinistra
@@ -2028,37 +2312,68 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           by + bh * 0.5 + 1
         );
 
-        // Emblema specializzazione a destra
+        // Emblema specializzazione vettoriale a destra
         const ex = bx + bw - 12;
         const ey = by + bh * 0.5;
-        ctx.fillStyle = "#203044";
+        ctx.fillStyle = "#18283b";
         ctx.strokeStyle = "#c9a45c";
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.arc(ex, ey, 8.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.font = "10px sans-serif";
-        ctx.fillStyle = "#f2dca6";
-        ctx.fillText(specShortGlyph(city.specTitle), ex, ey + 0.5);
+        drawSpecGlyph(ctx, city.specTitle, ex, ey, 5.2, "#f2dca6");
 
-        // Se questa città è selezionata in Vista Città, mostra la seconda barra con le 5 Rese!
+        // Se questa città è selezionata in Vista Città, mostra la seconda barra con le 5 Rese (pallini colorati puliti)
         if (isSelected && cityView) {
-          const yText = `🌾 ${fmtCompact(city.yields.food)}  ·  ⚙ ${fmtCompact(city.yields.prod)}  ·  🪙 ${(city.yields.gold / 1000).toFixed(1).replace(".", ",")} mld  ·  🧪 ${fmtCompact(city.yields.sci)}  ·  🎭 ${fmtCompact(city.yields.cul)}`;
+          const yieldParts: { label: string; col: string }[] = [
+            { label: fmtCompact(city.yields.food), col: "#7fbf3f" },
+            { label: fmtCompact(city.yields.prod), col: "#d9823b" },
+            {
+              label: `${(city.yields.gold / 1000).toFixed(1).replace(".", ",")} mld`,
+              col: "#f2c94c",
+            },
+            { label: fmtCompact(city.yields.sci), col: "#5fa8e0" },
+            { label: fmtCompact(city.yields.cul), col: "#b37feb" },
+          ];
           ctx.font = "600 10px Inter, sans-serif";
-          const yw = ctx.measureText(yText).width + 20;
+          const sepW = 16;
+          const totalItemsW = yieldParts.reduce(
+            (acc, item, idx) =>
+              acc + 9 + ctx.measureText(item.label).width + (idx < yieldParts.length - 1 ? sepW : 0),
+            0
+          );
+          const yw = totalItemsW + 18;
           const yx = sx - yw * 0.5;
-          const yy = by + bh + 3;
+          const yy = by + bh + 4;
           ctx.fillStyle = "rgba(11, 18, 28, 0.94)";
-          ctx.strokeStyle = "rgba(201, 164, 92, 0.7)";
+          ctx.strokeStyle = "rgba(201, 164, 92, 0.75)";
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.roundRect(yx, yy, yw, 18, 9);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = "#e8dcc0";
-          ctx.textAlign = "center";
-          ctx.fillText(yText, sx, yy + 9.5);
+
+          let curX = yx + 9;
+          const midY = yy + 9;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          for (let i = 0; i < yieldParts.length; i++) {
+            const item = yieldParts[i];
+            ctx.fillStyle = item.col;
+            ctx.beginPath();
+            ctx.arc(curX + 3, midY, 3, 0, Math.PI * 2);
+            ctx.fill();
+            curX += 9;
+            ctx.fillStyle = "#e8dcc0";
+            ctx.fillText(item.label, curX, midY + 0.5);
+            curX += ctx.measureText(item.label).width;
+            if (i < yieldParts.length - 1) {
+              ctx.fillStyle = "rgba(201, 164, 92, 0.55)";
+              ctx.fillText("·", curX + 6, midY + 0.5);
+              curX += sepW;
+            }
+          }
         }
       }
 
@@ -2163,11 +2478,9 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
             continue;
           }
           const showFull = isSelPark || R >= 10.5;
-          const label = showFull
-            ? `🌲 ${park.shortName}`
-            : "🌲";
+          const label = showFull ? park.shortName : "";
           ctx.font = "600 10.5px Inter, sans-serif";
-          const pw = showFull ? ctx.measureText(label).width + 14 : 22;
+          const pw = showFull ? ctx.measureText(label).width + 26 : 22;
           const ph = 19;
           const px = sx - pw * 0.5;
           let py = sy - ph * 0.5 + (R >= 12 ? R * 0.36 : 0);
@@ -2219,12 +2532,18 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           ctx.roundRect(px, py, pw, ph, 9.5);
           ctx.fill();
           ctx.stroke();
-
-          ctx.fillStyle = isSelPark ? "#eafff2" : "#d8f5e2";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(label, px + pw * 0.5, py + ph * 0.5 + 0.5);
           ctx.restore();
+
+          const treeColor = isSelPark ? "#a6ffca" : isNat ? "#5ce696" : "#8ce8ae";
+          if (showFull) {
+            drawParkTreeGlyph(ctx, px + 11, py + ph * 0.5, 4.8, treeColor);
+            ctx.fillStyle = isSelPark ? "#eafff2" : "#d8f5e2";
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillText(label, px + 19, py + ph * 0.5 + 0.5);
+          } else {
+            drawParkTreeGlyph(ctx, px + pw * 0.5, py + ph * 0.5, 5.2, treeColor);
+          }
         }
       }
       parkRectsRef.current = placedParkBadges;
@@ -2300,9 +2619,11 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
                 return boardToScreen(wgx, wgy);
               })
           : [];
-        ctx.font = "500 10px Inter, sans-serif";
+        ctx.save();
+        ctx.font = "600 10px Inter, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
+        ctx.lineJoin = "round";
         for (const com of data.comuni) {
           const [sx, sy] = boardToScreen(com.gx, com.gy);
           if (sx < 0 || sx > size.w || sy < 0 || sy > size.h) continue;
@@ -2310,11 +2631,13 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
             ([wx, wy]) => Math.abs(sx - wx) < 58 && Math.abs(sy - wy) < 46
           );
           if (nearWonder) continue;
-          ctx.fillStyle = "rgba(10, 15, 24, 0.75)";
-          ctx.fillText(com.name, sx + 1, sy + 1);
-          ctx.fillStyle = "rgba(232, 220, 192, 0.86)";
+          ctx.strokeStyle = "rgba(10, 16, 26, 0.80)";
+          ctx.lineWidth = 2.8;
+          ctx.strokeText(com.name, sx, sy);
+          ctx.fillStyle = "#f0e6cc";
           ctx.fillText(com.name, sx, sy);
         }
+        ctx.restore();
       }
     }, [
       activeLens,
@@ -2334,8 +2657,11 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       screenToBoard,
       selectedComuneIdx,
       selectedHexKey,
+      selectedHubId,
       selectedParkIdx,
+      selectedRailId,
       selectedRiverName,
+      selectedRoadCode,
       selectedSllIdx,
       selectedWonderId,
       selectionEdges,
@@ -2374,8 +2700,13 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           else hctx.lineTo(vx, vy);
         }
         hctx.closePath();
-        hctx.strokeStyle = "#f5e6b8";
-        hctx.lineWidth = 2.2;
+        hctx.fillStyle = "rgba(255, 244, 200, 0.09)";
+        hctx.fill();
+        hctx.strokeStyle = "rgba(10, 16, 24, 0.55)";
+        hctx.lineWidth = 3.4;
+        hctx.stroke();
+        hctx.strokeStyle = "#f7e8b8";
+        hctx.lineWidth = 1.8;
         hctx.stroke();
       }
 
@@ -2457,16 +2788,89 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         hctx.stroke();
         hctx.restore();
       }
+
+      if (hoverState?.hoverHub && layers.hubs) {
+        const [hx, hy] = boardToScreen(hoverState.hoverHub.gx, hoverState.hoverHub.gy);
+        hctx.save();
+        hctx.strokeStyle = "#7ce4ff";
+        hctx.shadowColor = "rgba(124, 228, 255, 0.8)";
+        hctx.shadowBlur = 8;
+        hctx.lineWidth = 2.2;
+        hctx.beginPath();
+        hctx.arc(hx, hy, 12.5, 0, Math.PI * 2);
+        hctx.stroke();
+        hctx.restore();
+      }
+
+      const hovRoad = hoverState?.hoverRoadCode;
+      if (hovRoad && layers.roads && hovRoad !== selectedRoadCode) {
+        hctx.save();
+        hctx.lineCap = "round";
+        hctx.lineJoin = "round";
+        hctx.beginPath();
+        for (const r of data.overlays.roads) {
+          if (r.l !== hovRoad || r.p.length < 2) continue;
+          const [x0, y0] = boardToScreen(r.p[0][0], r.p[0][1]);
+          hctx.moveTo(x0, y0);
+          for (let i = 1; i < r.p.length; i++) {
+            const [xi, yi] = boardToScreen(r.p[i][0], r.p[i][1]);
+            hctx.lineTo(xi, yi);
+          }
+        }
+        hctx.strokeStyle = "rgba(255, 210, 82, 0.34)";
+        hctx.lineWidth = Math.max(7.5, R * 0.56);
+        hctx.stroke();
+        hctx.strokeStyle = "#ffd66b";
+        hctx.lineWidth = Math.max(2.2, R * 0.18);
+        hctx.stroke();
+        hctx.restore();
+      }
+
+      const hovRail = hoverState?.hoverRailId;
+      if (hovRail && layers.railways && hovRail !== selectedRailId) {
+        const railMeta = getRailProfile(hovRail);
+        const isAvHov = railMeta?.kind === "av";
+        hctx.save();
+        hctx.lineCap = "round";
+        hctx.lineJoin = "round";
+        hctx.beginPath();
+        for (const rw of data.overlays.railways) {
+          if (rw.id !== hovRail || rw.p.length < 2) continue;
+          const [x0, y0] = boardToScreen(rw.p[0][0], rw.p[0][1]);
+          hctx.moveTo(x0, y0);
+          for (let i = 1; i < rw.p.length; i++) {
+            const [xi, yi] = boardToScreen(rw.p[i][0], rw.p[i][1]);
+            hctx.lineTo(xi, yi);
+          }
+        }
+        hctx.strokeStyle = isAvHov ? "rgba(255, 118, 96, 0.34)" : "rgba(176, 152, 255, 0.34)";
+        hctx.lineWidth = Math.max(7, R * 0.52);
+        hctx.stroke();
+        hctx.strokeStyle = isAvHov ? "#ff8b78" : "#c5b2ff";
+        hctx.lineWidth = Math.max(2.1, R * 0.17);
+        hctx.stroke();
+        hctx.restore();
+      }
     }, [
       boardToScreen,
       camera,
+      data.overlays.railways,
       data.overlays.rivers,
+      data.overlays.roads,
       hoverState?.hex,
+      hoverState?.hoverHub,
+      hoverState?.hoverRailId,
       hoverState?.hoverRiverName,
+      hoverState?.hoverRoadCode,
       hoverState?.hoverWonder,
+      layers.hubs,
+      layers.railways,
       layers.rivers,
+      layers.roads,
       layers.wonders,
+      selectedRailId,
       selectedRiverName,
+      selectedRoadCode,
       size.h,
       size.w,
     ]);
@@ -2484,7 +2888,10 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       if (!mctx) return;
       mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      mctx.fillStyle = "#1e4a72";
+      const miniBg = mctx.createLinearGradient(0, 0, 0, mh);
+      miniBg.addColorStop(0, "#17395b");
+      miniBg.addColorStop(1, "#102740");
+      mctx.fillStyle = miniBg;
       mctx.fillRect(0, 0, mw, mh);
 
       const sxScale = (mw - 12) / boardMaxX;
@@ -2503,7 +2910,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         const py = oy + gy * ms;
 
         if (kind === 3) {
-          mctx.fillStyle = "rgba(62, 70, 78, 0.45)";
+          mctx.fillStyle = "rgba(56, 64, 72, 0.42)";
         } else if (lensId === "terrain") {
           const bc = BIOME_COLORS[h[3]] ?? [120, 140, 80];
           mctx.fillStyle = `rgb(${bc[0]},${bc[1]},${bc[2]})`;
@@ -2524,16 +2931,39 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         mctx.fillRect(px - ms * 0.9, py - ms * 0.9, ms * 1.85, ms * 1.85);
       }
 
-      // Rettangolo viewport oro sulla minimappa
+      // Contorno regionale dorato sulla minimappa
+      mctx.save();
+      mctx.beginPath();
+      for (const [x0, y0, x1, y1] of staticEdges.erBorderSegs) {
+        mctx.moveTo(ox + x0 * ms, oy + y0 * ms);
+        mctx.lineTo(ox + x1 * ms, oy + y1 * ms);
+      }
+      mctx.strokeStyle = "rgba(240, 204, 116, 0.82)";
+      mctx.lineWidth = 1.0;
+      mctx.stroke();
+      mctx.restore();
+
+      // Rettangolo viewport oro sulla minimappa con oscuramento esterno evenodd
       const [tlGx, tlGy] = screenToBoard(0, 0);
       const [brGx, brGy] = screenToBoard(size.w, size.h);
       const vx = ox + tlGx * ms;
       const vy = oy + tlGy * ms;
       const vw = (brGx - tlGx) * ms;
       const vh = (brGy - tlGy) * ms;
+
+      mctx.save();
+      mctx.fillStyle = "rgba(6, 12, 20, 0.34)";
+      mctx.beginPath();
+      mctx.rect(0, 0, mw, mh);
+      mctx.rect(vx, vy, vw, vh);
+      mctx.fill("evenodd");
+
+      mctx.shadowColor = "rgba(242, 201, 76, 0.55)";
+      mctx.shadowBlur = 4;
       mctx.strokeStyle = "#f2c94c";
       mctx.lineWidth = 1.4;
       mctx.strokeRect(vx, vy, vw, vh);
+      mctx.restore();
     }, [
       activeLens,
       boardMaxX,
@@ -2545,6 +2975,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       screenToBoard,
       size.h,
       size.w,
+      staticEdges.erBorderSegs,
     ]);
 
     // Gestione mouse e multi-touch (pan + pinch-to-zoom) Mappa principale
@@ -2625,7 +3056,15 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         return;
       }
 
-      // Hit-test targhe città, badge parchi, etichette fiumi e alveo diretto dei fiumi
+      const [gx, gy] = screenToBoard(sx, sy);
+      const hex = pickHexAtBoard(gx, gy);
+      const isUrbanHex = Boolean(
+        hex &&
+          hex[HEX_IDX.KIND] === 4 &&
+          urbanTopology.byKey.has(`${hex[HEX_IDX.COL]},${hex[HEX_IDX.ROW]}`)
+      );
+
+      // Hit-test prioritario: Banner -> Parco -> Meraviglia -> Hub -> Scudetto/Etichetta Fiume -> [Esagono Urbano] -> Strada -> Ferrovia -> Fiume -> Esagono
       const hitBanner = bannerRectsRef.current.find(
         (b) => sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h
       );
@@ -2634,26 +3073,9 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
             (p) => sx >= p.x && sx <= p.x + p.w && sy >= p.y && sy <= p.y + p.h
           )
         : undefined;
-      const hitRiverLbl =
-        !hitBanner && !hitPark && layers.rivers
-          ? hitTestRiverLabel(sx, sy, riverLabelRectsRef.current)
-          : undefined;
-      const hitRiverPoly =
-        !hitBanner && !hitPark && !hitRiverLbl && layers.rivers
-          ? hitTestRiverPolyline(
-              sx,
-              sy,
-              data.overlays.rivers,
-              boardToScreen,
-              camera.scale,
-              selectedRiverName
-            )
-          : null;
-      const hoverRiverName = hitRiverLbl?.name ?? hitRiverPoly ?? null;
 
-      // Hit-test meraviglie / centrali
       let hoverWonder: WonderItem | null = null;
-      if (layers.wonders) {
+      if (!hitBanner && !hitPark && layers.wonders) {
         const hitWonderLbl = wonderRectsRef.current.find(
           (wl) => sx >= wl.x && sx <= wl.x + wl.w && sy >= wl.y && sy <= wl.y + wl.h
         );
@@ -2664,7 +3086,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         }
         if (!hoverWonder) {
           const wSize = Math.max(38, Math.min(92, camera.scale * 3.85));
-          const hitRadius = Math.max(17, Math.min(36, camera.scale * 1.55));
+          const hitRadius = Math.max(13, Math.min(28, camera.scale * 1.2));
           for (const w of data.overlays.wonders) {
             const [wgx, wgy] =
               w.kind === "unesco" ? getWonderBoardPos(w) : [w.gx, w.gy];
@@ -2677,6 +3099,89 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           }
         }
       }
+
+      let hoverHub: HubItem | null = null;
+      if (!hitBanner && !hitPark && !hoverWonder && layers.hubs) {
+        for (const hb of data.overlays.hubs) {
+          const [hx, hy] = boardToScreen(hb.gx, hb.gy);
+          if (Math.hypot(sx - hx, sy - hy) <= 11) {
+            hoverHub = hb;
+            break;
+          }
+        }
+      }
+
+      const hitShield =
+        !hitBanner && !hitPark && !hoverWonder && !hoverHub && layers.roads
+          ? shieldRectsRef.current.find(
+              (sh) => sx >= sh.x && sx <= sh.x + sh.w && sy >= sh.y && sy <= sh.y + sh.h
+            )
+          : undefined;
+
+      const hitRiverLbl =
+        !hitBanner && !hitPark && !hoverWonder && !hoverHub && !hitShield && layers.rivers
+          ? hitTestRiverLabel(sx, sy, riverLabelRectsRef.current)
+          : undefined;
+
+      const hoverRoadCode =
+        hitShield?.code ??
+        (!isUrbanHex &&
+        !hitBanner &&
+        !hitPark &&
+        !hoverWonder &&
+        !hoverHub &&
+        !hitRiverLbl &&
+        layers.roads
+          ? hitTestRoadPolyline(
+              sx,
+              sy,
+              data.overlays.roads,
+              boardToScreen,
+              camera.scale,
+              selectedRoadCode
+            )
+          : null);
+
+      const hoverRailId =
+        !isUrbanHex &&
+        !hitBanner &&
+        !hitPark &&
+        !hoverWonder &&
+        !hoverHub &&
+        !hitRiverLbl &&
+        !hoverRoadCode &&
+        layers.railways
+          ? hitTestRailPolyline(
+              sx,
+              sy,
+              data.overlays.railways,
+              boardToScreen,
+              camera.scale,
+              selectedRailId
+            )
+          : null;
+
+      const hitRiverPoly =
+        !isUrbanHex &&
+        !hitBanner &&
+        !hitPark &&
+        !hoverWonder &&
+        !hoverHub &&
+        !hoverRoadCode &&
+        !hoverRailId &&
+        !hitRiverLbl &&
+        layers.rivers
+          ? hitTestRiverPolyline(
+              sx,
+              sy,
+              data.overlays.rivers,
+              boardToScreen,
+              camera.scale,
+              selectedRiverName
+            )
+          : null;
+      const hoverRiverName = hitRiverLbl?.name ?? hitRiverPoly ?? null;
+
       let hoverResource: string | null = null;
       if (layers.resources) {
         for (const rs of data.overlays.resources) {
@@ -2699,8 +3204,6 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         }
       }
 
-      const [gx, gy] = screenToBoard(sx, sy);
-      const hex = pickHexAtBoard(gx, gy);
       setHoverState({
         sx,
         sy,
@@ -2708,6 +3211,9 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         hoverSllIdx: hitBanner ? hitBanner.sllIdx : null,
         hoverParkIdx: hitPark ? hitPark.parkIdx : null,
         hoverRiverName,
+        hoverRoadCode,
+        hoverRailId,
+        hoverHub,
         hoverWonder,
         hoverResource,
         hoverPeak,
@@ -2737,6 +3243,14 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
 
+      const [gx, gy] = screenToBoard(sx, sy);
+      const hex = pickHexAtBoard(gx, gy);
+      const isUrbanHex = Boolean(
+        hex &&
+          hex[HEX_IDX.KIND] === 4 &&
+          urbanTopology.byKey.has(`${hex[HEX_IDX.COL]},${hex[HEX_IDX.ROW]}`)
+      );
+
       // Click su targa città -> Apre Vista Città di quel SLL!
       const hitBanner = bannerRectsRef.current.find(
         (b) => sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h
@@ -2765,7 +3279,7 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
           return;
         }
         const wSize = Math.max(38, Math.min(92, camera.scale * 3.85));
-        const hitRadius = Math.max(17, Math.min(36, camera.scale * 1.55));
+        const hitRadius = Math.max(13, Math.min(28, camera.scale * 1.2));
         for (const w of data.overlays.wonders) {
           if (w.kind !== "unesco") continue;
           const [wgx, wgy] = getWonderBoardPos(w);
@@ -2777,29 +3291,85 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         }
       }
 
-      // Click su nome fiume o direttamente sull'alveo blu -> Apre Scheda Fiume ed evidenzia il corso!
+      // Click su Hub strategico (Porto / Aeroporto) -> Apre Scheda Hub!
+      if (layers.hubs) {
+        for (const hb of data.overlays.hubs) {
+          const [hx, hy] = boardToScreen(hb.gx, hb.gy);
+          if (Math.hypot(sx - hx, sy - hy) <= 11) {
+            onSelectHub(hb.id);
+            return;
+          }
+        }
+      }
+
+      // Click su scudetto autostradale -> Apre Scheda Strada!
+      if (layers.roads) {
+        const hitShield = shieldRectsRef.current.find(
+          (sh) => sx >= sh.x && sx <= sh.x + sh.w && sy >= sh.y && sy <= sh.y + sh.h
+        );
+        if (hitShield) {
+          onSelectRoad(hitShield.code);
+          return;
+        }
+      }
+
+      // Click su nome fiume -> Apre Scheda Fiume!
       if (layers.rivers) {
         const hitRiver = hitTestRiverLabel(sx, sy, riverLabelRectsRef.current);
         if (hitRiver) {
           onSelectRiver(hitRiver.name);
           return;
         }
-        const hitRiverCourse = hitTestRiverPolyline(
-          sx,
-          sy,
-          data.overlays.rivers,
-          boardToScreen,
-          camera.scale,
-          selectedRiverName
-        );
-        if (hitRiverCourse) {
-          onSelectRiver(hitRiverCourse);
-          return;
+      }
+
+      // Fuori dalle aree urbane, i tracciati lineari (strade, ferrovie, alvei) intercettano il click
+      if (!isUrbanHex) {
+        if (layers.roads) {
+          const hitRoad = hitTestRoadPolyline(
+            sx,
+            sy,
+            data.overlays.roads,
+            boardToScreen,
+            camera.scale,
+            selectedRoadCode
+          );
+          if (hitRoad) {
+            onSelectRoad(hitRoad);
+            return;
+          }
+        }
+
+        if (layers.railways) {
+          const hitRail = hitTestRailPolyline(
+            sx,
+            sy,
+            data.overlays.railways,
+            boardToScreen,
+            camera.scale,
+            selectedRailId
+          );
+          if (hitRail) {
+            onSelectRail(hitRail);
+            return;
+          }
+        }
+
+        if (layers.rivers) {
+          const hitRiverCourse = hitTestRiverPolyline(
+            sx,
+            sy,
+            data.overlays.rivers,
+            boardToScreen,
+            camera.scale,
+            selectedRiverName
+          );
+          if (hitRiverCourse) {
+            onSelectRiver(hitRiverCourse);
+            return;
+          }
         }
       }
 
-      const [gx, gy] = screenToBoard(sx, sy);
-      const hex = pickHexAtBoard(gx, gy);
       if (hex && hex[HEX_IDX.KIND] === 4) {
         onSelectHex(hex);
       } else {
@@ -2874,6 +3444,12 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
                   hoverState?.hoverParkIdx !== undefined) ||
                 (hoverState?.hoverRiverName !== null &&
                   hoverState?.hoverRiverName !== undefined) ||
+                (hoverState?.hoverRoadCode !== null &&
+                  hoverState?.hoverRoadCode !== undefined) ||
+                (hoverState?.hoverRailId !== null &&
+                  hoverState?.hoverRailId !== undefined) ||
+                (hoverState?.hoverHub !== null &&
+                  hoverState?.hoverHub !== undefined) ||
                 (hoverState?.hoverWonder !== null &&
                   hoverState?.hoverWonder !== undefined)
               ? "pointer"
@@ -2915,6 +3491,9 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
         {/* TOOLTIP ESAGONO IN STILE ITALIACIV */}
         {hoverState &&
           (hoverState.hoverRiverName ||
+            hoverState.hoverRoadCode ||
+            hoverState.hoverRailId ||
+            hoverState.hoverHub ||
             hoverState.hoverPeak ||
             hoverState.hoverWonder ||
             hoverState.hoverResource ||
@@ -2926,6 +3505,80 @@ export const CivMapCanvas = forwardRef<CivMapHandle, CivMapCanvasProps>(
                 top: Math.max(12, hoverState.sy - 18),
               }}
             >
+              {hoverState.hoverHub && (() => {
+                const hp = getHubProfile(hoverState.hoverHub.id);
+                return (
+                  <div className="tt-special" style={{ color: "#8ad4ff", marginBottom: "4px" }}>
+                    <div>
+                      {hoverState.hoverHub.kind === "port" ? "⚓" : "✈"}{" "}
+                      {hp?.shortName ?? hoverState.hoverHub.name} ({hoverState.hoverHub.code}) · Clicca per aprire
+                    </div>
+                    <div
+                      style={{
+                        fontWeight: 400,
+                        fontSize: "11px",
+                        color: "#cfe7f6",
+                        marginTop: "2px",
+                      }}
+                    >
+                      {hoverState.hoverHub.metric}
+                    </div>
+                  </div>
+                );
+              })()}
+              {hoverState.hoverRoadCode && (() => {
+                const rd = getRoadProfile(hoverState.hoverRoadCode);
+                return (
+                  <div className="tt-special" style={{ color: "#ffd66b", marginBottom: "4px" }}>
+                    <div>
+                      🛣 {rd?.displayTitle ?? hoverState.hoverRoadCode}
+                      {rd ? ` (${rd.lengthErKm} km in ER)` : ""} · Clicca per aprire
+                    </div>
+                    {rd && (
+                      <div
+                        style={{
+                          fontWeight: 400,
+                          fontSize: "11px",
+                          color: "#f2e2b8",
+                          marginTop: "2px",
+                        }}
+                      >
+                        {rd.route}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+              {hoverState.hoverRailId && (() => {
+                const rw = getRailProfile(hoverState.hoverRailId);
+                return (
+                  <div
+                    className="tt-special"
+                    style={{
+                      color: rw?.kind === "av" ? "#ff9b8a" : "#ccb8ff",
+                      marginBottom: "4px",
+                    }}
+                  >
+                    <div>
+                      {rw?.kind === "av" ? "🚄" : "🚆"}{" "}
+                      {rw?.shortName ?? hoverState.hoverRailId}
+                      {rw ? ` · max ${rw.maxSpeedKmh} km/h` : ""} · Clicca per aprire
+                    </div>
+                    {rw && (
+                      <div
+                        style={{
+                          fontWeight: 400,
+                          fontSize: "11px",
+                          color: "#e6dcf8",
+                          marginTop: "2px",
+                        }}
+                      >
+                        {rw.route}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               {hoverState.hoverRiverName && (() => {
                 const rp = getRiverProfile(hoverState.hoverRiverName);
                 return (

@@ -6,9 +6,11 @@ import {
   type ParkRow,
   type SllCity,
 } from "../civTypes";
+import { getHubProfile, getRailProfile, getRoadProfile } from "../data/infraCatalog";
 import { getRiverProfile } from "../data/riversCatalog";
 import { HALF_SQRT3, SQRT3 } from "../map/mapGeometry";
 import { ComuneView } from "./sidebar/ComuneView";
+import { InfrastructureView } from "./sidebar/InfrastructureView";
 import { ParkView } from "./sidebar/ParkView";
 import { RegionView } from "./sidebar/RegionView";
 import { RiverView } from "./sidebar/RiverView";
@@ -21,12 +23,16 @@ export interface SidebarProps {
   selectedComuneIdx: number | null;
   selectedParkIdx: number | null;
   selectedRiverName: string | null;
+  selectedRoadCode: string | null;
+  selectedRailId: string | null;
+  selectedHubId: string | null;
   selectedWonderId: string | null;
   showRiverBasin: boolean;
   isOrographyLens: boolean;
   selectedHexKey: string | null;
   parkReturnTo?: { label: string; onBack: () => void } | null;
   riverReturnTo?: { label: string; onBack: () => void } | null;
+  infraReturnTo?: { label: string; onBack: () => void } | null;
   wonderReturnTo?: { label: string; onBack: () => void } | null;
   onToggleRiverBasin: () => void;
   onSwitchToOrography: () => void;
@@ -35,6 +41,9 @@ export interface SidebarProps {
   onSelectComune: (comIdx: number) => void;
   onSelectPark: (parkIdx: number, returnTo?: { label: string; onBack: () => void }) => void;
   onSelectRiver: (riverName: string, returnTo?: { label: string; onBack: () => void }) => void;
+  onSelectRoad: (code: string, returnTo?: { label: string; onBack: () => void }) => void;
+  onSelectRail: (id: string, returnTo?: { label: string; onBack: () => void }) => void;
+  onSelectHub: (id: string, returnTo?: { label: string; onBack: () => void }) => void;
   onSelectWonder: (wonderId: string, returnTo?: { label: string; onBack: () => void }) => void;
   onSelectHexCoords: (col: number, row: number) => void;
   onClose: () => void;
@@ -46,12 +55,16 @@ export function CityAndRegionSidebar({
   selectedComuneIdx,
   selectedParkIdx,
   selectedRiverName,
+  selectedRoadCode,
+  selectedRailId,
+  selectedHubId,
   selectedWonderId,
   showRiverBasin,
   isOrographyLens,
   selectedHexKey,
   parkReturnTo,
   riverReturnTo,
+  infraReturnTo,
   wonderReturnTo,
   onToggleRiverBasin,
   onSwitchToOrography,
@@ -60,6 +73,9 @@ export function CityAndRegionSidebar({
   onSelectComune,
   onSelectPark,
   onSelectRiver,
+  onSelectRoad,
+  onSelectRail,
+  onSelectHub,
   onSelectWonder,
   onSelectHexCoords,
   onClose,
@@ -68,7 +84,16 @@ export function CityAndRegionSidebar({
 
   useEffect(() => {
     sidebarRef.current?.scrollTo({ top: 0 });
-  }, [selectedWonderId, selectedParkIdx, selectedRiverName, selectedComuneIdx, selectedSllIdx]);
+  }, [
+    selectedWonderId,
+    selectedParkIdx,
+    selectedRiverName,
+    selectedRoadCode,
+    selectedRailId,
+    selectedHubId,
+    selectedComuneIdx,
+    selectedSllIdx,
+  ]);
 
   const erLeadSlls = useMemo(
     () => data.slls.filter((s) => s.isERLead),
@@ -178,6 +203,53 @@ export function CityAndRegionSidebar({
       .sort((a, b) => b.pop - a.pop);
   }, [data.comuni, data.hexes, data.overlays.riverComuni, data.overlays.rivers, selectedRiverName]);
 
+  const activeRoad = useMemo(
+    () => getRoadProfile(selectedRoadCode),
+    [selectedRoadCode]
+  );
+  const activeRail = useMemo(
+    () => getRailProfile(selectedRailId),
+    [selectedRailId]
+  );
+  const activeHub = useMemo(
+    () => getHubProfile(selectedHubId),
+    [selectedHubId]
+  );
+
+  const roadCrossedComuni = useMemo(() => {
+    if (!activeRoad) return [] as ComuneRow[];
+    const idxs = data.overlays.roadComuni?.[activeRoad.code] ?? [];
+    return idxs
+      .map((idx) => data.comuni[idx])
+      .filter((c): c is ComuneRow => Boolean(c));
+  }, [activeRoad, data.comuni, data.overlays.roadComuni]);
+
+  const railCrossedComuni = useMemo(() => {
+    if (!activeRail) return [] as ComuneRow[];
+    const idxs = data.overlays.railComuni?.[activeRail.id] ?? [];
+    return idxs
+      .map((idx) => data.comuni[idx])
+      .filter((c): c is ComuneRow => Boolean(c));
+  }, [activeRail, data.comuni, data.overlays.railComuni]);
+
+  const hubHostComune = useMemo(() => {
+    if (!activeHub) return null;
+    const rawHub = data.overlays.hubs.find((h) => h.id === activeHub.id);
+    if (rawHub) {
+      const hx = data.hexes.find(
+        (h) => h[HEX_IDX.COL] === rawHub.col && h[HEX_IDX.ROW] === rawHub.row
+      );
+      if (hx && hx[HEX_IDX.KIND] === 4) {
+        return data.comuni[hx[HEX_IDX.COM_IDX]] ?? null;
+      }
+    }
+    return (
+      data.comuni.find(
+        (c) => c.name.toLowerCase() === activeHub.city.toLowerCase()
+      ) ?? null
+    );
+  }, [activeHub, data.comuni, data.hexes, data.overlays.hubs]);
+
   if (activeWonder) {
     return (
       <WonderView
@@ -225,6 +297,63 @@ export function CityAndRegionSidebar({
         onSelectRegion={onSelectRegion}
         onSelectComune={onSelectComune}
         onSelectRiver={onSelectRiver}
+        onClose={onClose}
+      />
+    );
+  }
+
+  if (activeRoad) {
+    return (
+      <InfrastructureView
+        mode="road"
+        sidebarRef={sidebarRef}
+        data={data}
+        road={activeRoad}
+        crossedComuni={roadCrossedComuni}
+        returnTo={infraReturnTo}
+        onSelectRegion={onSelectRegion}
+        onSelectComune={onSelectComune}
+        onSelectRoad={onSelectRoad}
+        onSelectRail={onSelectRail}
+        onSelectHub={onSelectHub}
+        onClose={onClose}
+      />
+    );
+  }
+
+  if (activeRail) {
+    return (
+      <InfrastructureView
+        mode="rail"
+        sidebarRef={sidebarRef}
+        data={data}
+        rail={activeRail}
+        crossedComuni={railCrossedComuni}
+        returnTo={infraReturnTo}
+        onSelectRegion={onSelectRegion}
+        onSelectComune={onSelectComune}
+        onSelectRoad={onSelectRoad}
+        onSelectRail={onSelectRail}
+        onSelectHub={onSelectHub}
+        onClose={onClose}
+      />
+    );
+  }
+
+  if (activeHub) {
+    return (
+      <InfrastructureView
+        mode="hub"
+        sidebarRef={sidebarRef}
+        data={data}
+        hub={activeHub}
+        hostComune={hubHostComune}
+        returnTo={infraReturnTo}
+        onSelectRegion={onSelectRegion}
+        onSelectComune={onSelectComune}
+        onSelectRoad={onSelectRoad}
+        onSelectRail={onSelectRail}
+        onSelectHub={onSelectHub}
         onClose={onClose}
       />
     );

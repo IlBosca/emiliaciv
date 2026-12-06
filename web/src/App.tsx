@@ -14,6 +14,26 @@ import {
 } from "./components/CivMapCanvas";
 import { CivTip } from "./components/CivTooltip";
 import {
+  IconAdvisors,
+  IconAge,
+  IconAlmanac,
+  IconCulture,
+  IconFood,
+  IconGold,
+  IconLayers,
+  IconLenses,
+  IconPop,
+  IconProd,
+  IconResources,
+  IconScience,
+  IconScroll,
+  IconSearch,
+  IconShare,
+  IconStar,
+  IconTerrain,
+  IconWork,
+} from "./components/CivIcons";
+import {
   BIOME_COLORS,
   type EmiliaCivData,
   HEX_IDX,
@@ -23,7 +43,17 @@ import {
   type MapLayerFlags,
   type RawHexTuple,
   fmtCompact,
+  sampleHypsometric,
+  sampleRamp,
 } from "./civTypes";
+import {
+  ER_HUBS_LIST,
+  ER_RAILS_LIST,
+  ER_ROADS_LIST,
+  getHubProfile,
+  getRailProfile,
+  getRoadProfile,
+} from "./data/infraCatalog";
 import { RIVERS_CATALOG, getRiverProfile } from "./data/riversCatalog";
 import { getWonderInfo } from "./data/wikiCatalog";
 
@@ -47,6 +77,9 @@ function parseInitialHash() {
   const comCode = p.get("com");
   const parkId = p.get("park");
   const riverName = p.get("river");
+  const roadCode = p.get("road");
+  const railId = p.get("rail");
+  const hubId = p.get("hub");
   const wonderId = p.get("wonder");
   const cityView = p.get("view") === "city";
   const atRaw = p.get("at");
@@ -57,7 +90,19 @@ function parseInitialHash() {
       cam = { gx: parts[0], gy: parts[1], scale: parts[2] };
     }
   }
-  return { lens, cityCode, comCode, parkId, riverName, wonderId, cityView, cam };
+  return {
+    lens,
+    cityCode,
+    comCode,
+    parkId,
+    riverName,
+    roadCode,
+    railId,
+    hubId,
+    wonderId,
+    cityView,
+    cam,
+  };
 }
 
 export default function App() {
@@ -98,6 +143,13 @@ export default function App() {
   const [selectedRiverName, setSelectedRiverName] = useState<string | null>(null);
   const [showRiverBasin, setShowRiverBasin] = useState<boolean>(true);
   const [riverReturnTo, setRiverReturnTo] = useState<{
+    label: string;
+    onBack: () => void;
+  } | null>(null);
+  const [selectedRoadCode, setSelectedRoadCode] = useState<string | null>(null);
+  const [selectedRailId, setSelectedRailId] = useState<string | null>(null);
+  const [selectedHubId, setSelectedHubId] = useState<string | null>(null);
+  const [infraReturnTo, setInfraReturnTo] = useState<{
     label: string;
     onBack: () => void;
   } | null>(null);
@@ -156,6 +208,34 @@ export default function App() {
             if (!initHash.cam) {
               const [wgx, wgy] = getWonderBoardPos(wObj);
               setCamera({ gx: wgx + 2, gy: wgy, scale: 19 });
+            }
+          }
+        } else if (initHash.roadCode) {
+          const rd = getRoadProfile(initHash.roadCode);
+          if (rd) {
+            setSelectedRoadCode(rd.code);
+            setLayers((prev) => ({ ...prev, roads: true }));
+            setCityView(false);
+            setRightSidebarOpen(true);
+          }
+        } else if (initHash.railId) {
+          const rw = getRailProfile(initHash.railId);
+          if (rw) {
+            setSelectedRailId(rw.id);
+            setLayers((prev) => ({ ...prev, railways: true }));
+            setCityView(false);
+            setRightSidebarOpen(true);
+          }
+        } else if (initHash.hubId) {
+          const hb = getHubProfile(initHash.hubId);
+          const hbRaw = d.overlays.hubs.find((h) => h.id === initHash.hubId);
+          if (hb && hbRaw) {
+            setSelectedHubId(hb.id);
+            setLayers((prev) => ({ ...prev, hubs: true }));
+            setCityView(false);
+            setRightSidebarOpen(true);
+            if (!initHash.cam) {
+              setCamera({ gx: hbRaw.gx + 2, gy: hbRaw.gy, scale: 17.5 });
             }
           }
         } else if (initHash.riverName) {
@@ -223,6 +303,12 @@ export default function App() {
     p.set("lens", lensId);
     if (selectedWonderId) {
       p.set("wonder", selectedWonderId);
+    } else if (selectedRoadCode) {
+      p.set("road", selectedRoadCode);
+    } else if (selectedRailId) {
+      p.set("rail", selectedRailId);
+    } else if (selectedHubId) {
+      p.set("hub", selectedHubId);
     } else if (selectedRiverName) {
       p.set("river", selectedRiverName);
     } else if (selectedParkIdx !== null && data.parks?.[selectedParkIdx]) {
@@ -241,6 +327,12 @@ export default function App() {
     );
     if (selectedWonderId) {
       p.set("view", "wonder");
+    } else if (selectedRoadCode) {
+      p.set("view", "road");
+    } else if (selectedRailId) {
+      p.set("view", "rail");
+    } else if (selectedHubId) {
+      p.set("view", "hub");
     } else if (selectedRiverName) {
       p.set("view", "river");
     } else if (selectedParkIdx !== null) {
@@ -257,8 +349,11 @@ export default function App() {
     data,
     lensId,
     selectedComuneIdx,
+    selectedHubId,
     selectedParkIdx,
+    selectedRailId,
     selectedRiverName,
+    selectedRoadCode,
     selectedSllIdx,
     selectedWonderId,
   ]);
@@ -326,6 +421,13 @@ export default function App() {
     yieldReport,
   ]);
 
+  const clearInfraSelection = useCallback(() => {
+    setSelectedRoadCode(null);
+    setSelectedRailId(null);
+    setSelectedHubId(null);
+    setInfraReturnTo(null);
+  }, []);
+
   const handleSelectSll = useCallback(
     (sllIdx: number, enterCity: boolean) => {
       if (!data) return;
@@ -335,6 +437,7 @@ export default function App() {
       setParkReturnTo(null);
       setSelectedRiverName(null);
       setRiverReturnTo(null);
+      clearInfraSelection();
       setSelectedWonderId(null);
       setWonderReturnTo(null);
       setSelectedSllIdx(sllIdx);
@@ -345,7 +448,7 @@ export default function App() {
       const [gx, gy] = hexToBoard(sll.hqCol, sll.hqRow);
       mapRef.current?.flyTo(gx + 3.5, gy, enterCity ? 15.5 : 12.5);
     },
-    [data]
+    [clearInfraSelection, data]
   );
 
   const handleSelectComune = useCallback(
@@ -357,6 +460,7 @@ export default function App() {
       setParkReturnTo(null);
       setSelectedRiverName(null);
       setRiverReturnTo(null);
+      clearInfraSelection();
       setSelectedWonderId(null);
       setWonderReturnTo(null);
       setSelectedSllIdx(com.sllIdx);
@@ -367,7 +471,7 @@ export default function App() {
       const targetScale = com.hexCount >= 20 ? 14.5 : com.hexCount >= 6 ? 17.5 : 21;
       mapRef.current?.flyTo(com.gx + 2, com.gy, targetScale);
     },
-    [data]
+    [clearInfraSelection, data]
   );
 
   const handleSelectPark = useCallback(
@@ -380,6 +484,7 @@ export default function App() {
       setSelectedHexKey(null);
       setSelectedRiverName(null);
       setRiverReturnTo(null);
+      clearInfraSelection();
       setSelectedWonderId(null);
       setWonderReturnTo(null);
       setCityView(false);
@@ -391,7 +496,7 @@ export default function App() {
         pk.hexCount >= 25 ? 11.5 : pk.hexCount >= 8 ? 14.5 : 17.5;
       mapRef.current?.flyTo(pk.gx + 2, pk.gy, targetScale);
     },
-    [data]
+    [clearInfraSelection, data]
   );
 
   const handleSelectRiver = useCallback(
@@ -404,6 +509,7 @@ export default function App() {
       setSelectedHexKey(null);
       setSelectedParkIdx(null);
       setParkReturnTo(null);
+      clearInfraSelection();
       setSelectedWonderId(null);
       setWonderReturnTo(null);
       setCityView(false);
@@ -445,6 +551,150 @@ export default function App() {
         );
       }
     },
+    [clearInfraSelection, data]
+  );
+
+  const handleSelectRoad = useCallback(
+    (code: string, returnTo?: { label: string; onBack: () => void }) => {
+      if (!data) return;
+      const rd = getRoadProfile(code);
+      if (!rd) return;
+      setSelectedSllIdx(null);
+      setSelectedComuneIdx(null);
+      setSelectedHexKey(null);
+      setSelectedParkIdx(null);
+      setParkReturnTo(null);
+      setSelectedRiverName(null);
+      setRiverReturnTo(null);
+      setSelectedWonderId(null);
+      setWonderReturnTo(null);
+      setSelectedRailId(null);
+      setSelectedHubId(null);
+      setCityView(false);
+      setSelectedRoadCode(rd.code);
+      setInfraReturnTo(returnTo ?? null);
+      setLayers((prev) => ({ ...prev, roads: true }));
+      setRightSidebarOpen(true);
+
+      const polys = data.overlays.roads.filter((r) => r.l === rd.code);
+      if (polys.length > 0) {
+        const boardMaxX = (data.grid.cols - 1) * 1.5;
+        const boardMaxY = (data.grid.rows - 1) * Math.sqrt(3);
+        let minGx = Infinity;
+        let maxGx = -Infinity;
+        let minGy = Infinity;
+        let maxGy = -Infinity;
+        for (const r of polys) {
+          for (const [gx, gy] of r.p) {
+            const cgx = Math.max(0, Math.min(boardMaxX, gx));
+            const cgy = Math.max(0, Math.min(boardMaxY, gy));
+            if (cgx < minGx) minGx = cgx;
+            if (cgx > maxGx) maxGx = cgx;
+            if (cgy < minGy) minGy = cgy;
+            if (cgy > maxGy) maxGy = cgy;
+          }
+        }
+        const spanX = Math.max(8, maxGx - minGx);
+        const spanY = Math.max(8, maxGy - minGy);
+        const availW = Math.max(360, window.innerWidth - 420);
+        const availH = Math.max(300, window.innerHeight - 160);
+        const fitScale = Math.min(availW / spanX, availH / spanY) * 0.84;
+        const targetScale = Math.max(5.5, Math.min(15.0, fitScale));
+        const sbOffset = 190 / targetScale;
+        mapRef.current?.flyTo(
+          (minGx + maxGx) * 0.5 + sbOffset,
+          (minGy + maxGy) * 0.5,
+          targetScale
+        );
+      }
+    },
+    [data]
+  );
+
+  const handleSelectRail = useCallback(
+    (id: string, returnTo?: { label: string; onBack: () => void }) => {
+      if (!data) return;
+      const rw = getRailProfile(id);
+      if (!rw) return;
+      setSelectedSllIdx(null);
+      setSelectedComuneIdx(null);
+      setSelectedHexKey(null);
+      setSelectedParkIdx(null);
+      setParkReturnTo(null);
+      setSelectedRiverName(null);
+      setRiverReturnTo(null);
+      setSelectedWonderId(null);
+      setWonderReturnTo(null);
+      setSelectedRoadCode(null);
+      setSelectedHubId(null);
+      setCityView(false);
+      setSelectedRailId(rw.id);
+      setInfraReturnTo(returnTo ?? null);
+      setLayers((prev) => ({ ...prev, railways: true }));
+      setRightSidebarOpen(true);
+
+      const polys = data.overlays.railways.filter((r) => r.id === rw.id);
+      if (polys.length > 0) {
+        const boardMaxX = (data.grid.cols - 1) * 1.5;
+        const boardMaxY = (data.grid.rows - 1) * Math.sqrt(3);
+        let minGx = Infinity;
+        let maxGx = -Infinity;
+        let minGy = Infinity;
+        let maxGy = -Infinity;
+        for (const r of polys) {
+          for (const [gx, gy] of r.p) {
+            const cgx = Math.max(0, Math.min(boardMaxX, gx));
+            const cgy = Math.max(0, Math.min(boardMaxY, gy));
+            if (cgx < minGx) minGx = cgx;
+            if (cgx > maxGx) maxGx = cgx;
+            if (cgy < minGy) minGy = cgy;
+            if (cgy > maxGy) maxGy = cgy;
+          }
+        }
+        const spanX = Math.max(8, maxGx - minGx);
+        const spanY = Math.max(8, maxGy - minGy);
+        const availW = Math.max(360, window.innerWidth - 420);
+        const availH = Math.max(300, window.innerHeight - 160);
+        const fitScale = Math.min(availW / spanX, availH / spanY) * 0.84;
+        const targetScale = Math.max(5.5, Math.min(15.0, fitScale));
+        const sbOffset = 190 / targetScale;
+        mapRef.current?.flyTo(
+          (minGx + maxGx) * 0.5 + sbOffset,
+          (minGy + maxGy) * 0.5,
+          targetScale
+        );
+      }
+    },
+    [data]
+  );
+
+  const handleSelectHub = useCallback(
+    (id: string, returnTo?: { label: string; onBack: () => void }) => {
+      if (!data) return;
+      const hbProfile = getHubProfile(id);
+      const hbRaw = data.overlays.hubs.find((h) => h.id === id);
+      if (!hbProfile || !hbRaw) return;
+      setSelectedSllIdx(null);
+      setSelectedComuneIdx(null);
+      setSelectedHexKey(null);
+      setSelectedParkIdx(null);
+      setParkReturnTo(null);
+      setSelectedRiverName(null);
+      setRiverReturnTo(null);
+      setSelectedWonderId(null);
+      setWonderReturnTo(null);
+      setSelectedRoadCode(null);
+      setSelectedRailId(null);
+      setCityView(false);
+      setSelectedHubId(hbProfile.id);
+      setInfraReturnTo(returnTo ?? null);
+      setLayers((prev) => ({ ...prev, hubs: true }));
+      setRightSidebarOpen(true);
+
+      const targetScale = 17.5;
+      const sbOffset = 190 / targetScale;
+      mapRef.current?.flyTo(hbRaw.gx + sbOffset, hbRaw.gy, targetScale);
+    },
     [data]
   );
 
@@ -460,6 +710,7 @@ export default function App() {
       setParkReturnTo(null);
       setSelectedRiverName(null);
       setRiverReturnTo(null);
+      clearInfraSelection();
       setCityView(false);
       setSelectedWonderId(w.id);
       setWonderReturnTo(returnTo ?? null);
@@ -471,7 +722,7 @@ export default function App() {
       const sbOffset = 190 / targetScale;
       mapRef.current?.flyTo(wgx + sbOffset, wgy, targetScale);
     },
-    [data]
+    [clearInfraSelection, data]
   );
 
   const handleSelectHex = useCallback(
@@ -483,6 +734,7 @@ export default function App() {
         setParkReturnTo(null);
         setSelectedRiverName(null);
         setRiverReturnTo(null);
+        clearInfraSelection();
         setSelectedWonderId(null);
         setWonderReturnTo(null);
         if (selectedSllIdx !== null) {
@@ -495,6 +747,7 @@ export default function App() {
       setParkReturnTo(null);
       setSelectedRiverName(null);
       setRiverReturnTo(null);
+      clearInfraSelection();
       setSelectedWonderId(null);
       setWonderReturnTo(null);
       setSelectedSllIdx(hex[HEX_IDX.SLL_IDX]);
@@ -508,7 +761,7 @@ export default function App() {
         mapRef.current?.flyTo(gx + 1.5, gy, Math.max(camera.scale, 16));
       }
     },
-    [camera.scale, data, selectedSllIdx]
+    [camera.scale, clearInfraSelection, data, selectedSllIdx]
   );
 
   const handleSelectHexCoords = useCallback((col: number, row: number) => {
@@ -615,8 +868,70 @@ export default function App() {
         });
       }
     }
+    for (const rd of ER_ROADS_LIST) {
+      if (
+        rd.code.toLowerCase().includes(q) ||
+        rd.name.toLowerCase().includes(q) ||
+        rd.route.toLowerCase().includes(q) ||
+        q.includes("autostrad") ||
+        q.includes("strada")
+      ) {
+        items.push({
+          kind: rd.kindLabel,
+          label: rd.displayTitle,
+          sub: `${rd.lengthErKm} km in ER · ${rd.route}`,
+          onPick: () => handleSelectRoad(rd.code),
+        });
+      }
+    }
+    for (const rw of ER_RAILS_LIST) {
+      if (
+        rw.shortName.toLowerCase().includes(q) ||
+        rw.name.toLowerCase().includes(q) ||
+        rw.route.toLowerCase().includes(q) ||
+        rw.mainStations.some((st) => st.toLowerCase().includes(q)) ||
+        q.includes("ferrovi") ||
+        q.includes("treno") ||
+        (q.includes("alta velocit") && rw.kind === "av")
+      ) {
+        items.push({
+          kind: rw.kind === "av" ? "Alta Velocità" : "Ferrovia ER",
+          label: rw.shortName,
+          sub: `${rw.lengthErKm} km in ER · max ${rw.maxSpeedKmh} km/h`,
+          onPick: () => handleSelectRail(rw.id),
+        });
+      }
+    }
+    for (const hb of ER_HUBS_LIST) {
+      if (
+        hb.shortName.toLowerCase().includes(q) ||
+        hb.name.toLowerCase().includes(q) ||
+        hb.code.toLowerCase() === q ||
+        hb.city.toLowerCase().includes(q) ||
+        (q.includes("aeroport") && hb.kind === "airport") ||
+        (q.includes("porto") && hb.kind === "port")
+      ) {
+        items.push({
+          kind: hb.kind === "port" ? "Porto" : `Aeroporto (${hb.code})`,
+          label: hb.shortName,
+          sub: `${hb.city} · ${hb.metric}`,
+          onPick: () => handleSelectHub(hb.id),
+        });
+      }
+    }
     return items.slice(0, 12);
-  }, [data, handleSelectComune, handleSelectPark, handleSelectRiver, handleSelectSll, handleSelectWonder, searchQuery]);
+  }, [
+    data,
+    handleSelectComune,
+    handleSelectHub,
+    handleSelectPark,
+    handleSelectRail,
+    handleSelectRiver,
+    handleSelectRoad,
+    handleSelectSll,
+    handleSelectWonder,
+    searchQuery,
+  ]);
 
   if (!data) {
     return (
@@ -649,6 +964,9 @@ export default function App() {
   const selectedParkObj =
     selectedParkIdx !== null ? (data.parks ?? [])[selectedParkIdx] ?? null : null;
   const selectedRiverObj = getRiverProfile(selectedRiverName);
+  const selectedRoadObj = getRoadProfile(selectedRoadCode);
+  const selectedRailObj = getRailProfile(selectedRailId);
+  const selectedHubObj = getHubProfile(selectedHubId);
   const selectedWonderObj =
     selectedWonderId !== null
       ? data.overlays.wonders.find((w) => w.id === selectedWonderId) ?? null
@@ -668,6 +986,7 @@ export default function App() {
               setParkReturnTo(null);
               setSelectedRiverName(null);
               setRiverReturnTo(null);
+              clearInfraSelection();
               setSelectedWonderId(null);
               setWonderReturnTo(null);
               setCityView(false);
@@ -677,7 +996,7 @@ export default function App() {
             title="EmiliaCiv — Torna alla panoramica regionale"
             aria-label="EmiliaCiv — Torna alla panoramica regionale"
           >
-            ★
+            <IconStar size={13} />
           </button>
 
           <CivTip
@@ -689,7 +1008,7 @@ export default function App() {
               className="civ-top-yield"
               onClick={() => setYieldReport("pop")}
             >
-              <span>👥</span>
+              <IconPop size={14} />
               <strong style={{ color: "#e8dcc0" }}>{fmtCompact(reg.pop)}</strong>
             </button>
           </CivTip>
@@ -704,7 +1023,7 @@ export default function App() {
               className="civ-top-yield"
               onClick={() => setYieldReport("food")}
             >
-              <span>🌾</span>
+              <IconFood size={14} />
               <strong style={{ color: "#7fbf3f" }}>
                 {fmtCompact(reg.yields.food)}
               </strong>
@@ -721,7 +1040,7 @@ export default function App() {
               className="civ-top-yield"
               onClick={() => setYieldReport("prod")}
             >
-              <span>⚙</span>
+              <IconProd size={14} />
               <strong style={{ color: "#d9823b" }}>
                 {fmtCompact(reg.yields.prod)}
               </strong>
@@ -738,7 +1057,7 @@ export default function App() {
               className="civ-top-yield"
               onClick={() => setYieldReport("gold")}
             >
-              <span>🪙</span>
+              <IconGold size={14} />
               <strong style={{ color: "#f2c94c" }}>
                 €{reg.yields.gold.toFixed(0)} mld
               </strong>
@@ -755,7 +1074,7 @@ export default function App() {
               className="civ-top-yield"
               onClick={() => setYieldReport("sci")}
             >
-              <span>🧪</span>
+              <IconScience size={14} />
               <strong style={{ color: "#5fa8e0" }}>
                 {fmtCompact(reg.yields.sci)}
               </strong>
@@ -772,7 +1091,7 @@ export default function App() {
               className="civ-top-yield"
               onClick={() => setYieldReport("cul")}
             >
-              <span>🎭</span>
+              <IconCulture size={14} />
               <strong style={{ color: "#b37feb" }}>
                 {fmtCompact(reg.yields.cul)}
               </strong>
@@ -789,7 +1108,7 @@ export default function App() {
               className="civ-top-yield"
               onClick={() => setYieldReport("unemp")}
             >
-              <span>💼</span>
+              <IconWork size={14} />
               <strong style={{ color: "#e8dcc0" }}>
                 {(reg.unemp * 100).toFixed(1).replace(".", ",")}%
               </strong>
@@ -800,7 +1119,7 @@ export default function App() {
         <div className="civ-topbar-right">
           {/* Barra Cerca */}
           <div className="civ-search-wrap">
-            <span className="civ-search-ico">🔍</span>
+            <span className="civ-search-ico"><IconSearch size={13} /></span>
             <input
               ref={searchInputRef}
               type="text"
@@ -808,7 +1127,10 @@ export default function App() {
               value={searchQuery}
               onFocus={() => setSearchFocused(true)}
               onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSearchFocused(true);
+              }}
             />
             <kbd>/</kbd>
 
@@ -843,6 +1165,7 @@ export default function App() {
           >
             <button
               className={`civ-top-icon-btn ${advisorOpen ? "active" : ""}`}
+              aria-label="Consiglieri e Cartografo"
               onClick={() =>
                 setAdvisorOpen((v) => {
                   const next = !v;
@@ -851,7 +1174,7 @@ export default function App() {
                 })
               }
             >
-              🏛
+              <IconAdvisors size={15} />
             </button>
           </CivTip>
 
@@ -863,9 +1186,10 @@ export default function App() {
             >
               <button
                 className={`civ-top-icon-btn ${shareMenuOpen ? "active" : ""}`}
+                aria-label="Condividi o Esporta"
                 onClick={() => setShareMenuOpen((v) => !v)}
               >
-                🔗
+                <IconShare size={14} />
               </button>
             </CivTip>
             {shareMenuOpen && (
@@ -903,9 +1227,10 @@ export default function App() {
           <CivTip title="Almanacco di EmiliaCiv" body="Metodologia, regole di calcolo, fonti ISTAT/MEF/Eurostat e legende." inline>
             <button
               className={`civ-top-icon-btn ${almanacOpen ? "active" : ""}`}
+              aria-label="Almanacco di EmiliaCiv"
               onClick={() => setAlmanacOpen(true)}
             >
-              📖
+              <IconAlmanac size={15} />
             </button>
           </CivTip>
         </div>
@@ -925,6 +1250,9 @@ export default function App() {
           selectedParkIdx={selectedParkIdx}
           selectedRiverName={selectedRiverName}
           showRiverBasin={showRiverBasin}
+          selectedRoadCode={selectedRoadCode}
+          selectedRailId={selectedRailId}
+          selectedHubId={selectedHubId}
           selectedWonderId={selectedWonderId}
           selectedHexKey={selectedHexKey}
           camera={camera}
@@ -932,6 +1260,9 @@ export default function App() {
           onSelectSll={handleSelectSll}
           onSelectPark={(pkIdx) => handleSelectPark(pkIdx)}
           onSelectRiver={(rName) => handleSelectRiver(rName)}
+          onSelectRoad={(code) => handleSelectRoad(code)}
+          onSelectRail={(id) => handleSelectRail(id)}
+          onSelectHub={(id) => handleSelectHub(id)}
           onSelectWonder={(wId) => handleSelectWonder(wId)}
           onSelectHex={handleSelectHex}
         />
@@ -963,6 +1294,54 @@ export default function App() {
               </div>
             );
           })()
+        ) : selectedRoadObj && !advisorOpen ? (
+          <div className="civ-cityview-plaque">
+            <div className="cvp-head">
+              <span className="cvp-amber-dot" />
+              <strong>{selectedRoadObj.displayTitle.toUpperCase()}</strong>
+              <span>· {selectedRoadObj.lengthErKm} km</span>
+            </div>
+            <div className="cvp-row">
+              <span className="cvp-pill">🛣</span>
+              <span>arteria evidenziata · {selectedRoadObj.provinces.join(" · ")}</span>
+            </div>
+            <div className="cvp-row">
+              <span className="cvp-pill">📍</span>
+              <span>{selectedRoadObj.route}</span>
+            </div>
+          </div>
+        ) : selectedRailObj && !advisorOpen ? (
+          <div className="civ-cityview-plaque">
+            <div className="cvp-head">
+              <span className="cvp-rail-dot" />
+              <strong>{selectedRailObj.shortName.toUpperCase()}</strong>
+              <span>· {selectedRailObj.maxSpeedKmh} km/h</span>
+            </div>
+            <div className="cvp-row">
+              <span className="cvp-pill">{selectedRailObj.kind === "av" ? "🚄" : "🚆"}</span>
+              <span>linea ferroviaria evidenziata · {selectedRailObj.lengthErKm} km ER</span>
+            </div>
+            <div className="cvp-row">
+              <span className="cvp-pill">📍</span>
+              <span>{selectedRailObj.route}</span>
+            </div>
+          </div>
+        ) : selectedHubObj && !advisorOpen ? (
+          <div className="civ-cityview-plaque">
+            <div className="cvp-head">
+              <span className="cvp-hub-dot" />
+              <strong>{selectedHubObj.shortName.toUpperCase()}</strong>
+              <span>· {selectedHubObj.code}</span>
+            </div>
+            <div className="cvp-row">
+              <span className="cvp-pill">{selectedHubObj.kind === "port" ? "⚓" : "✈"}</span>
+              <span>{selectedHubObj.metric}</span>
+            </div>
+            <div className="cvp-row">
+              <span className="cvp-pill">📍</span>
+              <span>{selectedHubObj.city} ({selectedHubObj.prov})</span>
+            </div>
+          </div>
         ) : selectedRiverObj && !advisorOpen ? (
           <div className="civ-cityview-plaque">
             <div className="cvp-head">
@@ -1133,12 +1512,24 @@ export default function App() {
                     const inSel =
                       !rangeFilter ||
                       (binHi >= rangeFilter[0] && binLo <= rangeFilter[1]);
+                    const midVal = (binLo + binHi) * 0.5;
+                    const barRgb =
+                      lensId === "elevation"
+                        ? sampleHypsometric(midVal)
+                        : sampleRamp(
+                            midVal,
+                            lStats.p02,
+                            lStats.p98,
+                            activeLens.ramp,
+                            activeLens.log
+                          );
                     return (
                       <div
                         key={bi}
                         className={`lg-bar ${inSel ? "active" : "dim"}`}
                         style={{
                           height: `${Math.max(8, (cnt / maxCnt) * 100)}%`,
+                          backgroundColor: `rgb(${barRgb[0]},${barRgb[1]},${barRgb[2]})`,
                         }}
                         title={`${activeLens.shortFormat(binLo)} – ${activeLens.shortFormat(binHi)}: ${cnt} esagoni (clicca per filtrare)`}
                         onClick={() => {
@@ -1174,7 +1565,7 @@ export default function App() {
               aria-expanded={terrainLegendOpen}
               aria-label="Apri o chiudi legenda terreno"
             >
-              🗺 Legenda {terrainLegendOpen ? "▴" : "▾"}
+              <IconLayers size={12} /> Legenda {terrainLegendOpen ? "▴" : "▾"}
             </button>
             {terrainLegendOpen && (
               <div className="civ-terrain-legend-card" role="region" aria-label="Legenda mappa terreno">
@@ -1219,17 +1610,17 @@ export default function App() {
                   <div className="tl-grid">
                     <span className="tl-item">
                       <i className="tl-line" style={{ background: "#eba838", border: "1px solid #472a15" }} />
-                      Autostrade
+                      Autostrade (cliccabili)
                     </span>
                     <span className="tl-item">
-                      <i className="tl-line" style={{ background: "#f3e8cc", border: "1px solid #52432f" }} />
-                      Strade statali
+                      <i className="tl-line" style={{ background: "#b84238", border: "1px solid #f7cfc4" }} />
+                      Ferrovie AV (cliccabili)
                     </span>
                     <span className="tl-item">
                       <i className="tl-line" style={{ background: "#4ce0ff" }} />
                       Fiumi (cliccabili)
                     </span>
-                    <span className="tl-item">🏛 UNESCO · 🌲 Parchi</span>
+                    <span className="tl-item">🏛 UNESCO · ⚓✈ Hub</span>
                   </div>
                 </div>
               </div>
@@ -1243,8 +1634,14 @@ export default function App() {
             className="civ-reopen-sb-btn"
             onClick={() => setRightSidebarOpen(true)}
           >
-            📜 Scheda{" "}
-            {selectedRiverObj
+            <IconScroll size={13} /> Scheda{" "}
+            {selectedRoadObj
+              ? selectedRoadObj.code
+              : selectedRailObj
+              ? selectedRailObj.shortName
+              : selectedHubObj
+              ? selectedHubObj.shortName
+              : selectedRiverObj
               ? selectedRiverObj.displayTitle
               : selectedParkObj
               ? selectedParkObj.shortName
@@ -1296,7 +1693,7 @@ export default function App() {
                 setLayers((p) => ({ ...p, resources: !p.resources }))
               }
             >
-              💎 Risorse
+              <IconResources size={13} /> Risorse
             </button>
           </CivTip>
 
@@ -1309,7 +1706,7 @@ export default function App() {
                   setLensPickerOpen(false);
                 }}
               >
-                🗺 Mappa <span className="civ-count-badge">{activeMapLayerCount}</span>
+                <IconLayers size={13} /> Mappa <span className="civ-count-badge">{activeMapLayerCount}</span>
               </button>
             </CivTip>
 
@@ -1386,12 +1783,12 @@ export default function App() {
 
           {(
             [
-              ["terrain", "🗺 Terreno", "Mappa di base illustrata: biomi ESA WorldCover e rilievo Copernicus DEM."],
-              ["density", "👥 Popolazione", "Densità abitativa 2025 distribuita sulle 60.171 sezioni censuarie ISTAT."],
-              ["income", "$ Reddito", "Reddito IRPEF medio per contribuente (MEF 2023) su base comunale."],
-              ["age", "⏳ Età", "Età mediana dei residenti al 1° gennaio 2025 (ISTAT POSAS)."],
+              ["terrain", "Terreno", <IconTerrain key="t" size={13} />, "Mappa di base illustrata: biomi ESA WorldCover e rilievo Copernicus DEM."],
+              ["density", "Popolazione", <IconPop key="p" size={13} />, "Densità abitativa 2025 distribuita sulle 60.171 sezioni censuarie ISTAT."],
+              ["income", "Reddito", <IconGold key="g" size={13} />, "Reddito IRPEF medio per contribuente (MEF 2023) su base comunale."],
+              ["age", "Età", <IconAge key="a" size={13} />, "Età mediana dei residenti al 1° gennaio 2025 (ISTAT POSAS)."],
             ] as const
-          ).map(([id, label, tip]) => (
+          ).map(([id, label, icon, tip]) => (
             <CivTip key={id} body={tip} inline>
               <button
                 className={`civ-dock-btn ${lensId === id ? "active" : ""}`}
@@ -1400,7 +1797,7 @@ export default function App() {
                   setLensPickerOpen(false);
                 }}
               >
-                {label}
+                {icon} {label}
               </button>
             </CivTip>
           ))}
@@ -1418,14 +1815,14 @@ export default function App() {
                 setLayersMenuOpen(false);
               }}
             >
-              ❖ Lenti ▴
+              <IconLenses size={13} /> Lenti ▴
             </button>
 
             {/* FINESTRA "SCEGLI UNA LENTE" CON LE 6 CATEGORIE IDENTICHE A STEP_30.PNG! */}
             {lensPickerOpen && (
               <div className="civ-lens-modal">
                 <div className="civ-lens-modal-head">
-                  <span>SCEGLI UNA LENTE (16)</span>
+                  <span>SCEGLI UNA LENTE ({LENSES.length})</span>
                   <button
                     className="civ-close-btn"
                     onClick={() => setLensPickerOpen(false)}
@@ -1493,15 +1890,21 @@ export default function App() {
             selectedComuneIdx={selectedComuneIdx}
             selectedParkIdx={selectedParkIdx}
             selectedRiverName={selectedRiverName}
+            selectedRoadCode={selectedRoadCode}
+            selectedRailId={selectedRailId}
+            selectedHubId={selectedHubId}
             selectedWonderId={selectedWonderId}
             showRiverBasin={showRiverBasin}
             isOrographyLens={lensId === "elevation"}
             selectedHexKey={selectedHexKey}
             parkReturnTo={parkReturnTo}
             riverReturnTo={riverReturnTo}
+            infraReturnTo={infraReturnTo}
             wonderReturnTo={wonderReturnTo}
             onToggleRiverBasin={() => setShowRiverBasin((v) => !v)}
-            onSwitchToOrography={() => setLensId("elevation")}
+            onSwitchToOrography={() =>
+              setLensId((prev) => (prev === "elevation" ? "terrain" : "elevation"))
+            }
             onSelectRegion={() => {
               setSelectedSllIdx(null);
               setSelectedComuneIdx(null);
@@ -1509,6 +1912,7 @@ export default function App() {
               setParkReturnTo(null);
               setSelectedRiverName(null);
               setRiverReturnTo(null);
+              clearInfraSelection();
               setSelectedWonderId(null);
               setWonderReturnTo(null);
               setSelectedHexKey(null);
@@ -1519,6 +1923,9 @@ export default function App() {
             onSelectComune={handleSelectComune}
             onSelectPark={handleSelectPark}
             onSelectRiver={handleSelectRiver}
+            onSelectRoad={handleSelectRoad}
+            onSelectRail={handleSelectRail}
+            onSelectHub={handleSelectHub}
             onSelectWonder={handleSelectWonder}
             onSelectHexCoords={handleSelectHexCoords}
             onClose={() => {
@@ -1528,6 +1935,12 @@ export default function App() {
                 } else {
                   setSelectedWonderId(null);
                   setWonderReturnTo(null);
+                }
+              } else if (selectedRoadCode !== null || selectedRailId !== null || selectedHubId !== null) {
+                if (infraReturnTo) {
+                  infraReturnTo.onBack();
+                } else {
+                  clearInfraSelection();
                 }
               } else if (selectedRiverName !== null) {
                 if (riverReturnTo) {
@@ -1673,7 +2086,7 @@ export default function App() {
               <div><kbd>Click su Città</kbd> <span>Apri Vista Città (perimetro ciano + distretti)</span></div>
               <div><kbd>Click su Esagono</kbd> <span>Ispeziona il Comune sotto il cursore</span></div>
               <div><kbd>/</kbd> oppure <kbd>Ctrl+K</kbd> <span>Cerca tra 31 SLL, 330 Comuni e Meraviglie</span></div>
-              <div><kbd>L</kbd> <span>Scorri tutte le 16 lenti tematiche</span></div>
+              <div><kbd>L</kbd> <span>Scorri tutte le {LENSES.length} lenti tematiche</span></div>
               <div><kbd>R</kbd> <span>Mostra o nascondi le centrali elettriche</span></div>
               <div><kbd>Esc</kbd> <span>Chiudi finestre e menu aperti</span></div>
             </div>

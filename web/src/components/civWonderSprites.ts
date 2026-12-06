@@ -16,45 +16,60 @@ function drawWonderPlinth(
   rx = 48,
   ry = 22
 ): void {
-  // Bagliore dorato morbido da Meraviglia sulla tile
-  const aura = ctx.createRadialGradient(cx, cy, rx * 0.2, cx, cy, rx * 1.28);
-  aura.addColorStop(0, "rgba(255, 224, 130, 0.42)");
-  aura.addColorStop(0.6, "rgba(235, 185, 80, 0.20)");
+  // Bagliore dorato morbido da Meraviglia integrato col terreno
+  const aura = ctx.createRadialGradient(cx, cy, rx * 0.18, cx, cy, rx * 1.35);
+  aura.addColorStop(0, "rgba(255, 224, 130, 0.36)");
+  aura.addColorStop(0.55, "rgba(235, 185, 80, 0.16)");
   aura.addColorStop(1, "rgba(215, 160, 60, 0)");
   ctx.fillStyle = aura;
   ctx.beginPath();
-  ctx.ellipse(cx, cy, rx * 1.28, ry * 1.38, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, rx * 1.35, ry * 1.42, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Ombra portata verso sud-est
-  ctx.fillStyle = "rgba(14, 18, 24, 0.36)";
+  // Ombra portata morbida verso sud-est
+  ctx.fillStyle = "rgba(14, 18, 28, 0.32)";
   ctx.beginPath();
-  ctx.ellipse(cx + 6, cy + 5, rx * 0.96, ry * 0.92, 0.08, 0, Math.PI * 2);
+  ctx.ellipse(cx + 6, cy + 5, rx * 0.94, ry * 0.88, 0.08, 0, Math.PI * 2);
   ctx.fill();
 
-  // Sottile anello oro da Meraviglia Civ
-  ctx.strokeStyle = "rgba(246, 210, 108, 0.88)";
-  ctx.lineWidth = 2.0;
+  // Doppio anello oro raffinato da Meraviglia Civ
+  ctx.strokeStyle = "rgba(246, 210, 108, 0.82)";
+  ctx.lineWidth = 1.8;
   ctx.beginPath();
   ctx.ellipse(cx, cy + 2, rx * 0.94, ry * 0.86, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(255, 242, 188, 0.36)";
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 2, rx * 0.88, ry * 0.79, 0, 0, Math.PI * 2);
   ctx.stroke();
 }
 
 function drawWonderStarBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
   ctx.save();
-  ctx.fillStyle = "#16202e";
+  ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 1.5;
+  ctx.fillStyle = "#142030";
   ctx.strokeStyle = "#f4cd68";
-  ctx.lineWidth = 1.8;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 7.6, 0, Math.PI * 2);
   ctx.fill();
+  ctx.stroke();
+
+  ctx.shadowColor = "transparent";
+  ctx.strokeStyle = "rgba(255, 240, 182, 0.45)";
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 5.8, 0, Math.PI * 2);
   ctx.stroke();
 
   // Stella a 5 punte oro
   ctx.fillStyle = "#ffe588";
   ctx.beginPath();
   for (let i = 0; i < 10; i++) {
-    const r = i % 2 === 0 ? 5.2 : 2.3;
+    const r = i % 2 === 0 ? 4.5 : 2.0;
     const ang = -Math.PI / 2 + (i * Math.PI) / 5;
     const x = cx + Math.cos(ang) * r;
     const y = cy + Math.sin(ang) * r;
@@ -143,12 +158,18 @@ function buildWonderPorticiBologna(): HTMLCanvasElement {
   ctx.fillRect(sx + 4, sy - 16, 14, 17);
   ctx.strokeRect(sx + 4, sy - 16, 14, 17);
 
-  // Tamburo della cupola
+  // Tamburo della cupola con micro-ombreggiatura sotto gronda e finestrelle
   ctx.fillStyle = "#e8bc84";
   ctx.beginPath();
   ctx.roundRect(sx - 13, sy - 27, 26, 12, 2);
   ctx.fill();
   ctx.stroke();
+  ctx.fillStyle = "rgba(58, 37, 23, 0.25)";
+  ctx.fillRect(sx - 12, sy - 26.5, 24, 2.2);
+  ctx.fillStyle = "#4d2f1e";
+  for (const fx of [-7, 0, 7]) {
+    ctx.fillRect(sx + fx - 1.2, sy - 23.5, 2.4, 4.2);
+  }
 
   // Cupola ellittica ramata / terracotta
   const domeGrad = ctx.createLinearGradient(sx - 13, sy - 42, sx + 13, sy - 26);
@@ -504,7 +525,9 @@ function buildWonderModena(): HTMLCanvasElement {
   ctx.roundRect(tx + 3.4, ty - 53, 3.6, 8, [1.8, 1.8, 0, 0]);
   ctx.fill();
 
-  // Doppia cornice delle "ghirlande" + lanterna ottagonale
+  // Doppia cornice delle "ghirlande" con micro-ombra di contatto + lanterna ottagonale
+  ctx.fillStyle = "rgba(42, 32, 22, 0.24)";
+  ctx.fillRect(tx - 8, ty - 57.5, 17, 2.5);
   ctx.fillStyle = "#fff8e8";
   ctx.fillRect(tx - 9.5, ty - 61, 20, 4);
   ctx.strokeRect(tx - 9.5, ty - 61, 20, 4);
@@ -565,13 +588,16 @@ function buildWonderFerrara(): HTMLCanvasElement {
   ctx.fill();
   ctx.stroke();
 
-  // Riflessi chiari sull'acqua del fossato
-  ctx.strokeStyle = "rgba(210, 245, 255, 0.55)";
-  ctx.lineWidth = 1.2;
+  // Riflessi chiari morbidi sull'acqua del fossato
+  ctx.strokeStyle = "rgba(210, 245, 255, 0.45)";
+  ctx.lineWidth = 1.15;
+  ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.arc(cx, cy + 5, 41, 0.25, 1.15);
+  ctx.arc(cx, cy + 5, 41, 0.22, 1.12);
   ctx.moveTo(cx - 32, cy + 14);
   ctx.lineTo(cx - 18, cy + 16);
+  ctx.moveTo(cx + 18, cy - 10);
+  ctx.lineTo(cx + 31, cy - 7);
   ctx.stroke();
 
   const drawCornerTower = (tx: number, ty: number, scale: number) => {
@@ -586,7 +612,9 @@ function buildWonderFerrara(): HTMLCanvasElement {
     ctx.fillRect(tx + 1, ty - h, w * 0.5 - 1, h);
     ctx.strokeRect(tx + 1, ty - h, w * 0.5 - 1, h);
 
-    // Merlatura bianca superiore (beccatelli estensi)
+    // Merlatura bianca superiore (beccatelli estensi) + ombra di contatto sotto cornice
+    ctx.fillStyle = "rgba(38, 20, 14, 0.26)";
+    ctx.fillRect(tx - w * 0.5, ty - h, w, 3.0);
     ctx.fillStyle = "#efe0c4";
     ctx.fillRect(tx - w * 0.62, ty - h - 4, w * 1.24, 5);
     ctx.strokeRect(tx - w * 0.62, ty - h - 4, w * 1.24, 5);

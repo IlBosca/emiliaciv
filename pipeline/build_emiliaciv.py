@@ -1692,7 +1692,7 @@ def main() -> None:
                 lines_out.append(pts)
         return lines_out
 
-    def extract_roads_structured() -> tuple[list[dict], list[list[list[float]]]]:
+    def extract_roads_structured() -> tuple[list[dict], list[list[list[float]]], dict[str, list[int]]]:
         gdf = pyogrio.read_dataframe(
             f"zip://{(CIV_DIR / 'ne_10m_roads.zip').as_posix()}",
             bbox=bbox_wgs.bounds,
@@ -1912,6 +1912,7 @@ def main() -> None:
                         parts[idx]["geom"] = trimmed
 
         roads_out: list[dict] = []
+        labeled_geoms: dict[str, list[LineString]] = {}
         for p in parts:
             pts = []
             for x, y in p["geom"].coords:
@@ -1920,9 +1921,118 @@ def main() -> None:
             item: dict = {"c": p["c"], "p": pts}
             if p["l"]:
                 item["l"] = p["l"]
+                labeled_geoms.setdefault(p["l"], []).append(p["geom"])
             roads_out.append(item)
 
-        return roads_out, flares_out
+        com_pop_map = {int(c["idx"]): int(c["pop"]) for c in comuni_out}
+        sindex_com = er_com_gdf.sindex
+        road_comuni_map: dict[str, list[int]] = {}
+        for lbl, gl in labeled_geoms.items():
+            buf_geom = gpd.GeoSeries(gl, crs=CRS_METRIC).union_all().buffer(1400.0)
+            cand_pos = list(sindex_com.intersection(buf_geom.bounds))
+            matched_idxs: list[int] = []
+            for pos in cand_pos:
+                row = er_com_gdf.iloc[pos]
+                if buf_geom.intersects(row.geometry):
+                    cidx = procom_to_er_idx.get(int(row["PRO_COM"]))
+                    if cidx is not None:
+                        matched_idxs.append(cidx)
+            road_comuni_map[lbl] = sorted(set(matched_idxs), key=lambda i: com_pop_map.get(i, 0), reverse=True)
+
+        return roads_out, flares_out, road_comuni_map
+
+    def extract_railways_structured() -> tuple[list[dict], dict[str, list[int]]]:
+        gdf = pyogrio.read_dataframe(
+            f"zip://{(CIV_DIR / 'ne_10m_railroads.zip').as_posix()}",
+            bbox=bbox_wgs.bounds,
+        ).to_crs(CRS_METRIC)
+        clipped = gpd.clip(gdf, bbox_metric)
+        geo_to_utm = Transformer.from_crs(CRS_GEO, CRS_METRIC, always_xy=True)
+
+        corridor_defs: list[tuple[str, str, list[list[tuple[float, float]]]]] = [
+            ("rail_mi_bo", "av", [[(9.50, 45.18), (9.70, 45.05), (10.06, 44.87), (10.33, 44.80), (10.63, 44.70), (10.92, 44.65), (11.34, 44.50)]]),
+            ("rail_bo_fi", "av", [[(11.34, 44.50), (11.34, 44.38), (11.20, 44.28), (11.15, 44.18), (11.15, 43.95), (11.25, 43.78)]]),
+            ("rail_adriatica", "main", [[(11.34, 44.50), (11.71, 44.35), (11.88, 44.29), (12.04, 44.22), (12.24, 44.14), (12.57, 44.06), (12.65, 44.00), (12.74, 43.96), (12.90, 43.90)]]),
+            ("rail_bo_pd", "main", [[(11.34, 44.50), (11.36, 44.60), (11.40, 44.70), (11.62, 44.84), (11.64, 44.91), (11.78, 45.07)]]),
+            ("rail_bo_vr", "main", [[(11.28, 44.52), (11.18, 44.64), (11.15, 44.72), (11.14, 44.84), (11.07, 44.89), (11.08, 45.05)]]),
+            ("rail_pontremolese", "main", [
+                [(10.33, 44.80), (10.10, 44.69), (9.98, 44.52), (9.77, 44.49), (9.88, 44.37), (9.83, 44.11)],
+                [(10.06, 44.87), (10.10, 44.69)],
+            ]),
+            ("rail_mo_vr", "main", [[(10.92, 44.65), (10.88, 44.78), (10.86, 44.89), (10.79, 45.16)]]),
+            ("rail_fe_rn", "reg", [[(11.62, 44.84), (11.81, 44.70), (11.84, 44.61), (12.04, 44.51), (12.20, 44.42), (12.35, 44.26), (12.57, 44.06)]]),
+            ("rail_ra_fa", "reg", [
+                [(12.20, 44.42), (12.03, 44.38), (11.88, 44.29)],
+                [(12.03, 44.38), (11.91, 44.42), (11.82, 44.45), (11.83, 44.51)],
+            ]),
+            ("rail_faentina", "reg", [[(11.88, 44.29), (11.77, 44.22), (11.62, 44.08), (11.38, 43.95), (11.25, 43.78)]]),
+            ("rail_bo_pm", "reg", [[(11.34, 44.50), (11.47, 44.51), (11.53, 44.54), (11.67, 44.62), (11.81, 44.70)]]),
+            ("rail_pc_cr", "reg", [
+                [(9.20, 45.05), (9.43, 45.06), (9.70, 45.05), (9.99, 45.10)],
+                [(9.99, 45.10), (10.04, 44.98), (10.06, 44.87), (9.98, 44.81)],
+            ]),
+        ]
+
+        corridor_geoms: list[tuple[str, str, object]] = []
+        for cid, ckind, branches in corridor_defs:
+            lines_utm = [LineString([geo_to_utm.transform(lon, lat) for lon, lat in br]) for br in branches]
+            corridor_geoms.append((cid, ckind, gpd.GeoSeries(lines_utm, crs=CRS_METRIC).union_all()))
+
+        er_union_buf = er_prov_gdf.geometry.union_all().buffer(2200.0)
+        rails_out: list[dict] = []
+        rail_geoms_by_id: dict[str, list[LineString]] = {}
+
+        for geom in clipped.geometry:
+            if geom is None or geom.is_empty:
+                continue
+            sgeom = geom.simplify(350.0, preserve_topology=False)
+            geoms_list = list(sgeom.geoms) if hasattr(sgeom, "geoms") else [sgeom]
+            for part in geoms_list:
+                if part.geom_type != "LineString" or len(part.coords) < 2:
+                    continue
+                pts = [[round(gx, 2), round(gy, 2)] for gx, gy in (utm_to_grid(x, y) for x, y in part.coords)]
+                if not part.intersects(er_union_buf):
+                    rails_out.append({"id": "", "k": "ctx", "p": pts})
+                    continue
+
+                er_sub = part.intersection(er_union_buf)
+                sub_lines = [g for g in (list(er_sub.geoms) if hasattr(er_sub, "geoms") else [er_sub]) if g.geom_type == "LineString" and g.length > 0]
+                if not sub_lines:
+                    rails_out.append({"id": "", "k": "ctx", "p": pts})
+                    continue
+                ref_line = max(sub_lines, key=lambda g: g.length)
+                sample_pts = [ref_line.interpolate(f, normalized=True) for f in (0.1, 0.3, 0.5, 0.7, 0.9)]
+
+                best_id = ""
+                best_kind = "ctx"
+                best_dist = 7500.01
+                for cid, ckind, cgeom in corridor_geoms:
+                    mean_d = sum(sp.distance(cgeom) for sp in sample_pts) / len(sample_pts)
+                    if mean_d < best_dist:
+                        best_dist = mean_d
+                        best_id = cid
+                        best_kind = ckind
+
+                rails_out.append({"id": best_id, "k": best_kind, "p": pts})
+                if best_id:
+                    rail_geoms_by_id.setdefault(best_id, []).append(part)
+
+        com_pop_map = {int(c["idx"]): int(c["pop"]) for c in comuni_out}
+        sindex_com = er_com_gdf.sindex
+        rail_comuni_map: dict[str, list[int]] = {}
+        for cid, gl in rail_geoms_by_id.items():
+            buf_geom = gpd.GeoSeries(gl, crs=CRS_METRIC).union_all().buffer(1400.0)
+            cand_pos = list(sindex_com.intersection(buf_geom.bounds))
+            matched_idxs: list[int] = []
+            for pos in cand_pos:
+                row = er_com_gdf.iloc[pos]
+                if buf_geom.intersects(row.geometry):
+                    cidx = procom_to_er_idx.get(int(row["PRO_COM"]))
+                    if cidx is not None:
+                        matched_idxs.append(cidx)
+            rail_comuni_map[cid] = sorted(set(matched_idxs), key=lambda i: com_pop_map.get(i, 0), reverse=True)
+
+        return rails_out, rail_comuni_map
 
     def extract_rivers_structured() -> list[dict]:
         rivers_out: list[dict] = []
@@ -2095,8 +2205,8 @@ def main() -> None:
     rivers_lines = extract_rivers_structured()
     river_comuni_map = extract_river_comuni()
     river_basins_map = extract_river_basins()
-    roads_lines, road_flares = extract_roads_structured()
-    rails_lines = extract_lines_grid("ne_10m_railroads.zip", 350.0)
+    roads_lines, road_flares, road_comuni_map = extract_roads_structured()
+    rails_lines, rail_comuni_map = extract_railways_structured()
 
     # Etichette regioni confinanti (nel loro baricentro visibile dentro la cornice)
     ctx_labels_out = []
@@ -2268,7 +2378,9 @@ def main() -> None:
             "peaks": peaks_out,
             "roads": roads_lines,
             "roadFlares": road_flares,
+            "roadComuni": road_comuni_map,
             "railways": rails_lines,
+            "railComuni": rail_comuni_map,
             "wonders": wonders_out,
             "hubs": hubs_out,
             "resources": resources_out,

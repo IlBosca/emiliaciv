@@ -1,4 +1,10 @@
-import { HEX_IDX, type RawHexTuple, type RiverPolyline } from "../civTypes";
+import {
+  HEX_IDX,
+  type RailPolyline,
+  type RawHexTuple,
+  type RiverPolyline,
+  type RoadPolyline,
+} from "../civTypes";
 
 export const SQRT3 = Math.sqrt(3);
 export const HALF_SQRT3 = SQRT3 * 0.5;
@@ -137,6 +143,91 @@ export function hitTestRiverPolyline(
     }
   }
   return bestName;
+}
+
+export interface MotorwayShieldRect {
+  code: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Trova la strada/autostrada etichettata più vicina al cursore entro maxPx.
+ */
+export function hitTestRoadPolyline(
+  sx: number,
+  sy: number,
+  roads: RoadPolyline[],
+  boardToScreen: (gx: number, gy: number) => [number, number],
+  _R: number,
+  selectedRoadCode: string | null,
+  maxPx = 5.5
+): string | null {
+  let bestCode: string | null = null;
+  let bestDistSq = maxPx * maxPx;
+
+  for (const r of roads) {
+    if (!r.l || r.p.length < 2) continue;
+    let prev = boardToScreen(r.p[0][0], r.p[0][1]);
+    for (let i = 1; i < r.p.length; i++) {
+      const curr = boardToScreen(r.p[i][0], r.p[i][1]);
+      const minX = Math.min(prev[0], curr[0]) - maxPx;
+      const maxX = Math.max(prev[0], curr[0]) + maxPx;
+      const minY = Math.min(prev[1], curr[1]) - maxPx;
+      const maxY = Math.max(prev[1], curr[1]) + maxPx;
+      if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) {
+        const dSq = pointToSegmentDistSq(sx, sy, prev[0], prev[1], curr[0], curr[1]);
+        const bonusSq = (r.c === "m" ? -1.4 : 0) + (selectedRoadCode === r.l ? -0.8 : 0);
+        if (dSq + bonusSq < bestDistSq) {
+          bestDistSq = dSq + bonusSq;
+          bestCode = r.l;
+        }
+      }
+      prev = curr;
+    }
+  }
+  return bestCode;
+}
+
+/**
+ * Trova il corridoio ferroviario ER più vicino al cursore entro maxPx.
+ */
+export function hitTestRailPolyline(
+  sx: number,
+  sy: number,
+  railways: RailPolyline[],
+  boardToScreen: (gx: number, gy: number) => [number, number],
+  _R: number,
+  selectedRailId: string | null,
+  maxPx = 5.0
+): string | null {
+  let bestId: string | null = null;
+  let bestDistSq = maxPx * maxPx;
+
+  for (const rw of railways) {
+    if (!rw.id || rw.p.length < 2) continue;
+    let prev = boardToScreen(rw.p[0][0], rw.p[0][1]);
+    for (let i = 1; i < rw.p.length; i++) {
+      const curr = boardToScreen(rw.p[i][0], rw.p[i][1]);
+      const minX = Math.min(prev[0], curr[0]) - maxPx;
+      const maxX = Math.max(prev[0], curr[0]) + maxPx;
+      const minY = Math.min(prev[1], curr[1]) - maxPx;
+      const maxY = Math.max(prev[1], curr[1]) + maxPx;
+      if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) {
+        const dSq = pointToSegmentDistSq(sx, sy, prev[0], prev[1], curr[0], curr[1]);
+        const tierBonus = rw.k === "av" ? -1.4 : rw.k === "main" ? -0.6 : 0;
+        const selBonus = selectedRailId === rw.id ? -0.8 : 0;
+        if (dSq + tierBonus + selBonus < bestDistSq) {
+          bestDistSq = dSq + tierBonus + selBonus;
+          bestId = rw.id;
+        }
+      }
+      prev = curr;
+    }
+  }
+  return bestId;
 }
 
 export function computeStaticEdges(

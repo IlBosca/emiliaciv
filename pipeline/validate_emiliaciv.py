@@ -134,6 +134,39 @@ def main() -> int:
             )
             assert p_max_gap < 2000.0, f"Discontinuità Parma {p_max_gap:.0f} m >= 2000 m"
 
+    ER_RAIL_IDS = {
+        "rail_mi_bo", "rail_bo_fi", "rail_adriatica", "rail_bo_pd", "rail_bo_vr",
+        "rail_pontremolese", "rail_mo_vr", "rail_fe_rn", "rail_ra_fa",
+        "rail_faentina", "rail_bo_pm", "rail_pc_cr",
+    }
+    ER_ROAD_CODES = {"A1", "A14", "A13", "A15", "A21", "A22", "A14dir", "RA8", "E45", "SS12"}
+
+    railways = overlays.get("railways") or []
+    assert len(railways) > 0 and isinstance(railways[0], dict), "overlays.railways deve contenere oggetti {id, k, p}"
+    for rw in railways:
+        assert "id" in rw and rw.get("k") in {"av", "main", "reg", "ctx"} and len(rw.get("p", [])) >= 2, (
+            f"Segmento ferroviario non valido: {rw}"
+        )
+    rail_ids_present = {rw["id"] for rw in railways if rw.get("id")}
+    missing_rails = sorted(ER_RAIL_IDS - rail_ids_present)
+    assert not missing_rails, f"Corridoi ferroviari ER mancanti in railways: {missing_rails}"
+
+    rail_comuni = overlays.get("railComuni") or {}
+    missing_rail_com = sorted(ER_RAIL_IDS - set(rail_comuni.keys()))
+    assert not missing_rail_com, f"Corridoi ferroviari senza comuni: {missing_rail_com}"
+    for rid, cidxs in rail_comuni.items():
+        assert isinstance(cidxs, list) and len(cidxs) > 0 and all(0 <= i < 330 for i in cidxs), (
+            f"Indici comuni non validi per ferrovia {rid}: {cidxs}"
+        )
+
+    road_comuni = overlays.get("roadComuni") or {}
+    missing_road_com = sorted(ER_ROAD_CODES - set(road_comuni.keys()))
+    assert not missing_road_com, f"Strade/autostrade senza comuni: {missing_road_com}"
+    for rcode, cidxs in road_comuni.items():
+        assert isinstance(cidxs, list) and len(cidxs) > 0 and all(0 <= i < 330 for i in cidxs), (
+            f"Indici comuni non validi per strada {rcode}: {cidxs}"
+        )
+
     local_cnt = sum(1 for c in comuni if (c.get("coatUrl") or "").startswith("./coats/"))
     print(
         f"[OK] Validazione superata: {len(comuni)} comuni ({local_cnt} stemmi locali, "

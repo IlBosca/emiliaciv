@@ -106,9 +106,14 @@ export function RiverView({
         <button
           className={`river-action-btn ${isOrographyLens ? "active" : ""}`}
           onClick={onSwitchToOrography}
-          title="Attiva la lente altimetrica per leggere rilievi, depressioni e valli del bacino"
+          aria-pressed={isOrographyLens}
+          title={
+            isOrographyLens
+              ? "Disattiva Orografia e torna alla mappa Terreno"
+              : "Attiva la lente altimetrica per leggere rilievi, depressioni e valli del bacino"
+          }
         >
-          ⛰ {isOrographyLens ? "Orografia attiva" : "Vedi su Orografia"}
+          ⛰ {isOrographyLens ? "Torna a Terreno" : "Vedi su Orografia"}
         </button>
       </div>
 

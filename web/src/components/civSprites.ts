@@ -101,32 +101,56 @@ function buildFarmlandTexture(): HTMLCanvasElement {
       const ph = spanR * ch;
       const tone = palette[Math.floor(rng() * palette.length)];
 
+      // Leggero gradiente interno caldo per evitare effetto rettangolo piatto
+      const pGrad = ctx.createLinearGradient(x, y, x + pw, y + ph);
+      pGrad.addColorStop(0, tone.fill);
+      pGrad.addColorStop(1, "rgba(42, 48, 22, 0.14)");
       ctx.fillStyle = tone.fill;
       ctx.fillRect(x, y, pw, ph);
+      ctx.fillStyle = pGrad;
+      ctx.fillRect(x, y, pw, ph);
 
-      // Solchi paralleli alternati orizzontali/verticali
+      // Solchi paralleli leggermente variati per spaziatura
       ctx.strokeStyle = tone.line;
-      ctx.lineWidth = 1.1;
+      ctx.lineWidth = 1.05;
       const horiz = (col + r + (rng() > 0.5 ? 1 : 0)) % 2 === 0;
-      const step = 5.5;
+      const step = 5.0 + rng() * 1.8;
       ctx.beginPath();
       if (horiz) {
         for (let ly = y + 3; ly < y + ph - 1; ly += step) {
           ctx.moveTo(x + 1, ly);
-          ctx.lineTo(x + pw - 1, ly);
+          ctx.lineTo(x + pw - 1, ly + (rng() - 0.5) * 0.8);
         }
       } else {
         for (let lx = x + 3; lx < x + pw - 1; lx += step) {
           ctx.moveTo(lx, y + 1);
-          ctx.lineTo(lx, y + ph - 1);
+          ctx.lineTo(lx + (rng() - 0.5) * 0.8, y + ph - 1);
         }
       }
       ctx.stroke();
 
-      // Filare/siepe oliva scura lungo i confini della parcella
-      ctx.strokeStyle = "rgba(64, 72, 34, 0.44)";
-      ctx.lineWidth = 1.6;
+      // Confine di parcella morbido
+      ctx.strokeStyle = "rgba(64, 72, 34, 0.30)";
+      ctx.lineWidth = 1.35;
       ctx.strokeRect(x + 0.5, y + 0.5, pw - 1, ph - 1);
+
+      // Micro-filari di alberelli punteggiati lungo alcuni bordi
+      if (rng() < 0.45) {
+        const alongTop = rng() > 0.5;
+        const count = Math.max(3, Math.floor((alongTop ? pw : ph) / 11));
+        for (let t = 0; t < count; t++) {
+          const tx = alongTop ? x + 5 + t * 11 : x + 0.5;
+          const ty = alongTop ? y + 0.5 : y + 5 + t * 11;
+          ctx.fillStyle = "rgba(32, 48, 18, 0.36)";
+          ctx.beginPath();
+          ctx.arc(tx + 1.2, ty + 1.2, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "rgba(74, 108, 42, 0.72)";
+          ctx.beginPath();
+          ctx.arc(tx, ty, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
     }
   }
 
@@ -299,18 +323,26 @@ function buildSeaTexture(): HTMLCanvasElement {
     }
   }
 
-  // Increspature/onde orizzontali azzurre delicate
-  ctx.strokeStyle = "rgba(198, 232, 255, 0.28)";
-  ctx.lineWidth = 1.25;
+  // Increspature/onde fluide doppie stile carta nautica
   ctx.lineCap = "round";
-  for (let i = 0; i < 38; i++) {
+  for (let i = 0; i < 34; i++) {
     const wx = rng() * size;
     const wy = rng() * size;
-    const wlen = 9 + rng() * 10;
+    const wlen = 12 + rng() * 14;
     for (const ox of [0, -size, size]) {
+      ctx.strokeStyle = "rgba(198, 232, 255, 0.24)";
+      ctx.lineWidth = 1.15;
       ctx.beginPath();
       ctx.moveTo(wx + ox - wlen * 0.5, wy);
-      ctx.quadraticCurveTo(wx + ox, wy - 2.3, wx + ox + wlen * 0.5, wy);
+      ctx.quadraticCurveTo(wx + ox - wlen * 0.18, wy - 2.6, wx + ox + wlen * 0.14, wy - 0.3);
+      ctx.quadraticCurveTo(wx + ox + wlen * 0.34, wy + 1.2, wx + ox + wlen * 0.5, wy - 0.6);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(232, 248, 255, 0.14)";
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(wx + ox - wlen * 0.25, wy + 3.2);
+      ctx.quadraticCurveTo(wx + ox + wlen * 0.08, wy + 1.8, wx + ox + wlen * 0.38, wy + 3.4);
       ctx.stroke();
     }
   }
@@ -675,7 +707,7 @@ function buildForestSprite(
   return c;
 }
 
-// Helper: collina arrotondata stile Civ
+// Helper: collina arrotondata hand-inked stile Civ con cresta morbida a S
 function drawHillMound(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -683,50 +715,59 @@ function drawHillMound(
   hw: number,
   h: number
 ) {
-  // Ombra morbida sotto/SE
-  ctx.fillStyle = "rgba(22, 32, 18, 0.36)";
+  // Ombra morbida sotto/SE fredda
+  ctx.fillStyle = "rgba(18, 28, 36, 0.30)";
   ctx.beginPath();
-  ctx.ellipse(cx + hw * 0.14, baseY + h * 0.05, hw * 0.96, h * 0.22, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx + hw * 0.16, baseY + h * 0.06, hw * 0.96, h * 0.22, 0.04, 0, Math.PI * 2);
   ctx.fill();
 
-  // Lato sinistro illuminato NO
-  const gLeft = ctx.createLinearGradient(cx - hw, baseY - h, cx, baseY);
-  gLeft.addColorStop(0, "#97ae72");
-  gLeft.addColorStop(1, "#69804c");
+  const ridgeTopX = cx - hw * 0.05;
+  const ridgeMidX = cx + hw * 0.08;
+  const ridgeMidY = baseY - h * 0.48;
+  const ridgeBaseX = cx - hw * 0.04;
+
+  // Lato sinistro illuminato caldo NO
+  const gLeft = ctx.createLinearGradient(cx - hw, baseY - h, ridgeMidX, baseY);
+  gLeft.addColorStop(0, "#9fb874");
+  gLeft.addColorStop(1, "#6e874c");
   ctx.fillStyle = gLeft;
   ctx.beginPath();
   ctx.moveTo(cx - hw, baseY);
-  ctx.quadraticCurveTo(cx - hw * 0.36, baseY - h * 1.12, cx, baseY - h);
-  ctx.lineTo(cx, baseY);
+  ctx.quadraticCurveTo(cx - hw * 0.42, baseY - h * 1.08, ridgeTopX, baseY - h);
+  ctx.quadraticCurveTo(ridgeMidX, ridgeMidY, ridgeBaseX, baseY + h * 0.04);
+  ctx.quadraticCurveTo(cx - hw * 0.5, baseY + h * 0.06, cx - hw, baseY);
   ctx.closePath();
   ctx.fill();
 
-  // Lato destro in ombra SE
-  const gRight = ctx.createLinearGradient(cx, baseY - h, cx + hw, baseY);
-  gRight.addColorStop(0, "#4a5d3b");
-  gRight.addColorStop(1, "#2a3822");
+  // Lato destro in ombra SE con tono ardesia
+  const gRight = ctx.createLinearGradient(ridgeTopX, baseY - h, cx + hw, baseY);
+  gRight.addColorStop(0, "#4a5f42");
+  gRight.addColorStop(1, "#2b3b2c");
   ctx.fillStyle = gRight;
   ctx.beginPath();
-  ctx.moveTo(cx, baseY - h);
-  ctx.quadraticCurveTo(cx + hw * 0.36, baseY - h * 1.12, cx + hw, baseY);
-  ctx.lineTo(cx, baseY);
+  ctx.moveTo(ridgeTopX, baseY - h);
+  ctx.quadraticCurveTo(cx + hw * 0.42, baseY - h * 1.04, cx + hw, baseY);
+  ctx.quadraticCurveTo(cx + hw * 0.48, baseY + h * 0.05, ridgeBaseX, baseY + h * 0.04);
+  ctx.quadraticCurveTo(ridgeMidX, ridgeMidY, ridgeTopX, baseY - h);
   ctx.closePath();
   ctx.fill();
 
-  // Riflesso chiaro lungo il versante illuminato NO
-  ctx.strokeStyle = "rgba(222, 236, 178, 0.35)";
-  ctx.lineWidth = 1.4;
+  // Luce radente dorata lungo il versante illuminato NO
+  ctx.strokeStyle = "rgba(232, 240, 184, 0.44)";
+  ctx.lineWidth = 1.45;
+  ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.moveTo(cx - hw * 0.82, baseY - h * 0.14);
-  ctx.quadraticCurveTo(cx - hw * 0.36, baseY - h * 1.04, cx - 1, baseY - h + 0.8);
+  ctx.moveTo(cx - hw * 0.80, baseY - h * 0.16);
+  ctx.quadraticCurveTo(cx - hw * 0.38, baseY - h * 0.98, ridgeTopX - 1.2, baseY - h + 1.0);
   ctx.stroke();
 
-  // Cresta morbida centrale
-  ctx.strokeStyle = "rgba(42, 54, 30, 0.45)";
-  ctx.lineWidth = 1.2;
+  // Sottile contorno inchiostrato morbido lungo il profilo superiore
+  ctx.strokeStyle = "rgba(42, 54, 30, 0.55)";
+  ctx.lineWidth = 1.25;
   ctx.beginPath();
-  ctx.moveTo(cx, baseY - h + 1);
-  ctx.lineTo(cx, baseY - 1);
+  ctx.moveTo(cx - hw, baseY);
+  ctx.quadraticCurveTo(cx - hw * 0.42, baseY - h * 1.08, ridgeTopX, baseY - h);
+  ctx.quadraticCurveTo(cx + hw * 0.42, baseY - h * 1.04, cx + hw, baseY);
   ctx.stroke();
 }
 
@@ -808,7 +849,7 @@ function buildHillTreesSprite(
   return c;
 }
 
-// Helper: picco montuoso sfaccettato 2.5D con opzionale cappuccio nevoso
+// Helper: picco montuoso sfaccettato hand-inked 2.5D con spalla laterale e cappuccio nevoso
 function drawMountainPeak(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -817,45 +858,48 @@ function drawMountainPeak(
   h: number,
   snowy: boolean
 ) {
-  // Ombra proiettata a SE
-  ctx.fillStyle = "rgba(18, 24, 20, 0.38)";
+  // Ombra proiettata morbida blu-ardesia verso SE
+  ctx.fillStyle = "rgba(18, 28, 42, 0.34)";
   ctx.beginPath();
   ctx.moveTo(cx, baseY - h);
   ctx.lineTo(cx + hw * 1.32, baseY + h * 0.08);
-  ctx.lineTo(cx + hw * 0.4, baseY + h * 0.14);
+  ctx.lineTo(cx + hw * 0.36, baseY + h * 0.15);
   ctx.closePath();
   ctx.fill();
 
-  const ridgeX = cx - hw * 0.06;
-  const midY = baseY - h * 0.34;
+  const ridgeX = cx - hw * 0.07;
+  const midY = baseY - h * 0.38;
+  const shoulderX = cx - hw * 0.56;
+  const shoulderY = baseY - h * 0.44;
 
-  // Faccia illuminata NO
+  // Faccia illuminata NO caldo-pietra (con spalla secondaria)
   const gNW = ctx.createLinearGradient(cx - hw, baseY, cx, baseY - h);
-  gNW.addColorStop(0, "#7f7e6f");
-  gNW.addColorStop(1, "#a7a392");
+  gNW.addColorStop(0, "#9c9684");
+  gNW.addColorStop(1, "#bcb5a2");
   ctx.fillStyle = gNW;
   ctx.beginPath();
   ctx.moveTo(cx, baseY - h);
+  ctx.lineTo(shoulderX, shoulderY);
   ctx.lineTo(cx - hw, baseY);
-  ctx.lineTo(cx - hw * 0.25, baseY + h * 0.06);
+  ctx.lineTo(cx - hw * 0.24, baseY + h * 0.06);
   ctx.lineTo(ridgeX, midY);
   ctx.closePath();
   ctx.fill();
 
-  // Sotto-faccia centrale
-  ctx.fillStyle = "#8a8676";
+  // Sotto-faccia centrale intermedia
+  ctx.fillStyle = "#8c8879";
   ctx.beginPath();
   ctx.moveTo(cx, baseY - h);
   ctx.lineTo(ridgeX, midY);
-  ctx.lineTo(cx - hw * 0.25, baseY + h * 0.06);
+  ctx.lineTo(cx - hw * 0.24, baseY + h * 0.06);
   ctx.lineTo(cx + hw * 0.18, baseY + h * 0.08);
   ctx.closePath();
   ctx.fill();
 
-  // Faccia in ombra SE
+  // Faccia in ombra SE virata su ardesia fredda
   const gSE = ctx.createLinearGradient(cx, baseY - h, cx + hw, baseY);
-  gSE.addColorStop(0, "#505249");
-  gSE.addColorStop(1, "#31352e");
+  gSE.addColorStop(0, "#4e5862");
+  gSE.addColorStop(1, "#303842");
   ctx.fillStyle = gSE;
   ctx.beginPath();
   ctx.moveTo(cx, baseY - h);
@@ -865,32 +909,55 @@ function drawMountainPeak(
   ctx.closePath();
   ctx.fill();
 
-  // Cappuccio di neve per le Vette (relief === 3)
+  // Venature rocciose sottili sui versanti
+  ctx.strokeStyle = "rgba(38, 36, 32, 0.28)";
+  ctx.lineWidth = 0.9;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(shoulderX, shoulderY);
+  ctx.lineTo(cx - hw * 0.34, baseY - h * 0.18);
+  ctx.moveTo(cx + hw * 0.24, baseY - h * 0.56);
+  ctx.lineTo(cx + hw * 0.52, baseY - h * 0.22);
+  ctx.stroke();
+
+  // Cappuccio di neve frastagliato per le Vette (relief === 3)
   if (snowy) {
-    ctx.fillStyle = "#f2f6fa";
+    ctx.fillStyle = "#f4f8fc";
     ctx.beginPath();
     ctx.moveTo(cx, baseY - h);
     ctx.lineTo(cx - hw * 0.42, baseY - h * 0.54);
-    ctx.lineTo(cx - hw * 0.16, baseY - h * 0.46);
-    ctx.lineTo(ridgeX, baseY - h * 0.56);
+    ctx.lineTo(cx - hw * 0.27, baseY - h * 0.48);
+    ctx.lineTo(cx - hw * 0.16, baseY - h * 0.56);
+    ctx.lineTo(ridgeX, baseY - h * 0.47);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = "#b8c7d6";
+    ctx.fillStyle = "#b2c7de";
     ctx.beginPath();
     ctx.moveTo(cx, baseY - h);
-    ctx.lineTo(ridgeX, baseY - h * 0.56);
-    ctx.lineTo(cx + hw * 0.18, baseY - h * 0.44);
+    ctx.lineTo(ridgeX, baseY - h * 0.47);
+    ctx.lineTo(cx + hw * 0.10, baseY - h * 0.53);
+    ctx.lineTo(cx + hw * 0.21, baseY - h * 0.45);
     ctx.lineTo(cx + hw * 0.38, baseY - h * 0.56);
     ctx.closePath();
     ctx.fill();
   }
 
-  // Cresta nitida
-  ctx.strokeStyle = snowy ? "rgba(255,255,255,0.55)" : "rgba(220,214,196,0.45)";
+  // Contorno inchiostrato selettivo + cresta illuminata
+  ctx.strokeStyle = "#2e2a24";
   ctx.lineWidth = 1.2;
+  ctx.lineJoin = "round";
   ctx.beginPath();
-  ctx.moveTo(cx, baseY - h);
+  ctx.moveTo(cx - hw, baseY);
+  ctx.lineTo(shoulderX, shoulderY);
+  ctx.lineTo(cx, baseY - h);
+  ctx.lineTo(cx + hw, baseY);
+  ctx.stroke();
+
+  ctx.strokeStyle = snowy ? "rgba(255, 255, 255, 0.68)" : "rgba(232, 224, 202, 0.50)";
+  ctx.lineWidth = 1.15;
+  ctx.beginPath();
+  ctx.moveTo(cx, baseY - h + 0.8);
   ctx.lineTo(ridgeX, midY);
   ctx.lineTo(cx + hw * 0.14, baseY + h * 0.06);
   ctx.stroke();
@@ -920,90 +987,147 @@ function buildMountainSprite(seed: number, snowy: boolean): HTMLCanvasElement {
   return c;
 }
 
-// Fattoria isometrica: silo cilindrico grigio-bianco + fienile rosso con X bianca + albero verde
+// Cascina e corte emiliana hand-inked: casale in ocra/cotto con tetto in coppi, barchessa porticata, rotoballe e cipresso/latifoglia
 function buildFarmsteadSprite(seed: number): HTMLCanvasElement {
   const S = 160;
   const [c, ctx] = makeCanvas(S, S);
   const flip = seed % 2 === 1;
+  const ink = "#4b3120";
   ctx.save();
   if (flip) {
     ctx.translate(S, 0);
     ctx.scale(-1, 1);
   }
 
-  // Ombra complessiva
-  ctx.fillStyle = "rgba(18, 24, 14, 0.34)";
+  // Aia sabbiosa calda + ombra morbida verso SE
+  const aiaGrad = ctx.createRadialGradient(78, 92, 6, 78, 92, 34);
+  aiaGrad.addColorStop(0, "rgba(218, 194, 144, 0.72)");
+  aiaGrad.addColorStop(0.75, "rgba(196, 170, 120, 0.34)");
+  aiaGrad.addColorStop(1, "rgba(186, 160, 110, 0)");
+  ctx.fillStyle = aiaGrad;
   ctx.beginPath();
-  ctx.ellipse(80, 96, 32, 13, 0, 0, Math.PI * 2);
+  ctx.ellipse(78, 93, 34, 15, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Silo cilindrico a sinistra
-  const sx = 54;
-  const sy = 90;
-  const sg = ctx.createLinearGradient(sx - 7, sy, sx + 7, sy);
-  sg.addColorStop(0, "#eef0ed");
-  sg.addColorStop(0.6, "#c9cdca");
-  sg.addColorStop(1, "#8d9290");
-  ctx.fillStyle = sg;
-  ctx.fillRect(sx - 7, sy - 24, 14, 24);
-  // Cupola silo
-  ctx.fillStyle = "#b4b9b7";
+  ctx.fillStyle = "rgba(26, 30, 18, 0.28)";
   ctx.beginPath();
-  ctx.arc(sx, sy - 24, 7, Math.PI, 0);
+  ctx.ellipse(82, 95, 29, 11.5, 0.08, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = "rgba(40,42,40,0.45)";
-  ctx.lineWidth = 0.9;
-  ctx.strokeRect(sx - 7, sy - 24, 14, 24);
 
-  // Fienile rosso isometrico al centro
-  const bx = 78;
+  // Barchessa / stalla porticata adiacente a sinistra
+  const bx = 56;
   const by = 92;
-  // Facciata frontale rossa
-  ctx.fillStyle = "#b83a2c";
+  ctx.fillStyle = "#d99d6a";
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.15;
+  ctx.lineJoin = "round";
   ctx.beginPath();
-  ctx.moveTo(bx - 13, by);
-  ctx.lineTo(bx + 3, by + 6);
-  ctx.lineTo(bx + 3, by - 12);
-  ctx.lineTo(bx - 5, by - 20);
-  ctx.lineTo(bx - 13, by - 14);
+  ctx.moveTo(bx - 12, by);
+  ctx.lineTo(bx + 10, by + 3);
+  ctx.lineTo(bx + 10, by - 9);
+  ctx.lineTo(bx - 12, by - 12);
   ctx.closePath();
   ctx.fill();
-
-  // Fianco destro in ombra
-  ctx.fillStyle = "#7d2219";
-  ctx.beginPath();
-  ctx.moveTo(bx + 3, by + 6);
-  ctx.lineTo(bx + 19, by - 1);
-  ctx.lineTo(bx + 19, by - 18);
-  ctx.lineTo(bx + 3, by - 12);
-  ctx.closePath();
-  ctx.fill();
-
-  // Tetto spiovente scuro
-  ctx.fillStyle = "#52211a";
-  ctx.beginPath();
-  ctx.moveTo(bx - 5, by - 21);
-  ctx.lineTo(bx + 11, by - 26);
-  ctx.lineTo(bx + 21, by - 17);
-  ctx.lineTo(bx + 3, by - 11);
-  ctx.closePath();
-  ctx.fill();
-
-  // Croce bianca X sul portone del fienile
-  ctx.strokeStyle = "#f4efe4";
-  ctx.lineWidth = 1.4;
-  ctx.strokeRect(bx - 9, by - 9, 8, 9);
-  ctx.beginPath();
-  ctx.moveTo(bx - 9, by - 9);
-  ctx.lineTo(bx - 1, by);
-  ctx.moveTo(bx - 1, by - 9);
-  ctx.lineTo(bx - 9, by);
   ctx.stroke();
+
+  // Archetti del portico della barchessa
+  ctx.fillStyle = "#3f2618";
+  for (let a = 0; a < 2; a++) {
+    const ax = bx - 7 + a * 8.5;
+    const ay = by + a * 1.1;
+    ctx.beginPath();
+    ctx.moveTo(ax - 2.6, ay);
+    ctx.lineTo(ax - 2.6, ay - 5.2);
+    ctx.arc(ax, ay - 5.2, 2.6, Math.PI, 0);
+    ctx.lineTo(ax + 2.6, ay);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Tetto in coppi della barchessa
+  ctx.fillStyle = "#b84524";
+  ctx.beginPath();
+  ctx.moveTo(bx - 14, by - 11.5);
+  ctx.lineTo(bx - 10, by - 17.5);
+  ctx.lineTo(bx + 12, by - 14.5);
+  ctx.lineTo(bx + 11, by - 8.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Casale padronale emiliano a 2 piani (a destra della corte)
+  const cx = 82;
+  const cy = 91;
+  // Parete frontale chiara intonaco ocra-crema
+  ctx.fillStyle = "#e8c796";
+  ctx.beginPath();
+  ctx.moveTo(cx - 12, cy + 2);
+  ctx.lineTo(cx + 4, cy + 6);
+  ctx.lineTo(cx + 4, cy - 13);
+  ctx.lineTo(cx - 12, cy - 17);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Fianco destro in mattone cotto in ombra
+  ctx.fillStyle = "#b86b46";
+  ctx.beginPath();
+  ctx.moveTo(cx + 4, cy + 6);
+  ctx.lineTo(cx + 18, cy);
+  ctx.lineTo(cx + 18, cy - 18);
+  ctx.lineTo(cx + 11, cy - 24);
+  ctx.lineTo(cx + 4, cy - 13);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Tetto a due falde in coppi rossi
+  ctx.fillStyle = "#cc5530";
+  ctx.beginPath();
+  ctx.moveTo(cx - 14, cy - 16.5);
+  ctx.lineTo(cx - 6, cy - 25.5);
+  ctx.lineTo(cx + 11, cy - 24.5);
+  ctx.lineTo(cx + 4.5, cy - 12.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "#8f3118";
+  ctx.beginPath();
+  ctx.moveTo(cx + 4.5, cy - 12.5);
+  ctx.lineTo(cx + 11, cy - 24.5);
+  ctx.lineTo(cx + 19.5, cy - 17.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Comignolo in cotto
+  ctx.fillStyle = "#e8c796";
+  ctx.fillRect(cx - 4, cy - 29.5, 3.4, 5.2);
+  ctx.strokeRect(cx - 4, cy - 29.5, 3.4, 5.2);
+
+  // Porticina ad arco + finestrelle scure
+  ctx.fillStyle = "#4d2c1a";
+  ctx.beginPath();
+  ctx.moveTo(cx - 6.5, cy + 3.5);
+  ctx.lineTo(cx - 6.5, cy - 2.2);
+  ctx.arc(cx - 4.3, cy - 2.2, 2.2, Math.PI, 0);
+  ctx.lineTo(cx - 2.1, cy + 4.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(cx - 8.5, cy - 11.5, 2.8, 3.2);
+  ctx.fillRect(cx - 2.2, cy - 10.2, 2.8, 3.2);
+  ctx.fillRect(cx + 9.2, cy - 12.0, 2.6, 3.2);
 
   ctx.restore();
 
-  // Albero tondeggiante accanto al fienile
-  drawBroadleafTree(ctx, flip ? 50 : 108, 86, 11.5, "bright");
+  // Rotoballa di fieno sull'aia + albero emiliano/cipresso a lato
+  drawMiniHayBale(ctx, flip ? 94 : 64, 98, 0.84);
+  if (flip) {
+    drawCypress(ctx, 48, 92, 24);
+  } else {
+    drawBroadleafTree(ctx, 112, 87, 11.0, "bright", 1);
+  }
   return c;
 }
 
@@ -1268,34 +1392,91 @@ function buildShrublandSprite(seed: number): HTMLCanvasElement {
   return c;
 }
 
-// Zona umida / Valli di Comacchio
+// Zona umida / Valli di Comacchio e Delta del Po hand-inked
 function buildWetlandSprite(seed: number): HTMLCanvasElement {
   const S = 160;
   const [c, ctx] = makeCanvas(S, S);
   const rng = makeRng(seed);
 
+  // Specchi d'acqua lagunare con gradiente turchese-ardesia e riflessi chiari
   for (let i = 0; i < 4; i++) {
-    const px = 48 + rng() * 64;
-    const py = 62 + rng() * 44;
-    ctx.fillStyle = "rgba(44, 98, 118, 0.72)";
+    const px = 50 + rng() * 60;
+    const py = 64 + rng() * 42;
+    const rx = 18 + rng() * 11;
+    const ry = 8 + rng() * 4.5;
+    const rot = (rng() - 0.5) * 0.35;
+    const wg = ctx.createLinearGradient(px - rx, py - ry, px + rx, py + ry);
+    wg.addColorStop(0, "rgba(62, 134, 152, 0.80)");
+    wg.addColorStop(1, "rgba(32, 78, 98, 0.80)");
+    ctx.fillStyle = wg;
     ctx.beginPath();
-    ctx.ellipse(px, py, 20 + rng() * 12, 9 + rng() * 5, (rng() - 0.5) * 0.4, 0, Math.PI * 2);
+    ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "rgba(170, 220, 232, 0.45)";
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(186, 232, 242, 0.42)";
+    ctx.lineWidth = 1.0;
+    ctx.stroke();
+
+    // Micro-riflessi orizzontali sull'acqua
+    ctx.strokeStyle = "rgba(220, 246, 255, 0.45)";
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(px - rx * 0.45, py - 1);
+    ctx.lineTo(px + rx * 0.25, py - 1);
     ctx.stroke();
   }
-  // Cespugli di canne palustri
-  ctx.strokeStyle = "#3f592c";
-  ctx.lineWidth = 1.5;
+
+  // Barenne / isolotti sabbioso-erbosi
+  for (let i = 0; i < 2; i++) {
+    const ix = 54 + i * 48 + (rng() - 0.5) * 10;
+    const iy = 78 + (rng() - 0.5) * 18;
+    ctx.fillStyle = i % 2 === 0 ? "#a4ad66" : "#c4b680";
+    ctx.strokeStyle = "rgba(56, 62, 32, 0.5)";
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.ellipse(ix, iy, 12, 5.2, (rng() - 0.5) * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Micro-casone di valle su una delle varianti
+  if (seed % 2 === 1) {
+    const kx = 92;
+    const ky = 78;
+    ctx.fillStyle = "#c87e54";
+    ctx.strokeStyle = "#3f2818";
+    ctx.lineWidth = 1.0;
+    ctx.fillRect(kx - 5, ky - 6, 10, 6);
+    ctx.strokeRect(kx - 5, ky - 6, 10, 6);
+    ctx.fillStyle = "#988254";
+    ctx.beginPath();
+    ctx.moveTo(kx - 6.5, ky - 6);
+    ctx.lineTo(kx, ky - 11.5);
+    ctx.lineTo(kx + 6.5, ky - 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Ciuffi di canne palustri a ventaglio con spighe brune
+  ctx.lineCap = "round";
   for (let i = 0; i < 6; i++) {
-    const rx = 44 + rng() * 72;
-    const ry = 60 + rng() * 50;
+    const rx = 46 + rng() * 68;
+    const ry = 64 + rng() * 44;
     for (let b = -1; b <= 1; b++) {
+      const tx = rx + b * 3.8;
+      const ty = ry - 8.5 - Math.abs(b === 0 ? 2 : 0);
+      ctx.strokeStyle = "#3f5d2b";
+      ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.moveTo(rx + b * 2.5, ry + 3);
-      ctx.lineTo(rx + b * 4, ry - 9);
+      ctx.moveTo(rx + b * 1.4, ry + 2);
+      ctx.quadraticCurveTo(rx + b * 2.5, ry - 4, tx, ty);
       ctx.stroke();
+
+      // Spiga bruna in cima alla canna
+      ctx.fillStyle = "#6e4e2a";
+      ctx.beginPath();
+      ctx.ellipse(tx, ty - 0.8, 0.95, 1.9, b * 0.2, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
   return c;
@@ -1337,7 +1518,7 @@ function drawCypress(ctx: CanvasRenderingContext2D, x: number, y: number, h: num
   ctx.fill();
 }
 
-// Casa / palazzo italiano isometrico in mattone, ocra o pietra con tetto a falde in coppi o piagne
+// Casa / palazzo italiano isometrico hand-inked in mattone, ocra o pietra
 function drawPitchedHouse(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -1351,9 +1532,10 @@ function drawPitchedHouse(
   const pal = WALL_PALETTE[tone];
   const rLit = altRoof?.lit ?? pal.roofLit;
   const rDark = altRoof?.dark ?? pal.roofDark;
+  const ink = tone === "stone" ? "#423c32" : "#4a2f1e";
 
   // Ombra a terra SE
-  ctx.fillStyle = "rgba(18, 20, 14, 0.32)";
+  ctx.fillStyle = "rgba(18, 20, 14, 0.30)";
   ctx.beginPath();
   ctx.moveTo(x, y + 2);
   ctx.lineTo(x + d * 0.8 + 4, y - d * 0.4 + 3);
@@ -1369,6 +1551,10 @@ function drawPitchedHouse(
   const bx = x + (d - w) * 0.8;
   const by = y - (w + d) * 0.4;
 
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.05;
+  ctx.lineJoin = "round";
+
   // Parete sinistra illuminata da NO
   ctx.fillStyle = pal.left;
   ctx.beginPath();
@@ -1378,6 +1564,7 @@ function drawPitchedHouse(
   ctx.lineTo(x, y - h);
   ctx.closePath();
   ctx.fill();
+  ctx.stroke();
 
   // Parete destra in ombra SE
   ctx.fillStyle = pal.right;
@@ -1388,6 +1575,7 @@ function drawPitchedHouse(
   ctx.lineTo(x, y - h);
   ctx.closePath();
   ctx.fill();
+  ctx.stroke();
 
   // Tetto a due falde (colmo orientato lungo d)
   const ridgeH = Math.max(3.2, Math.min(w, d) * 0.46);
@@ -1404,6 +1592,7 @@ function drawPitchedHouse(
   ctx.lineTo(g1x, g1y);
   ctx.closePath();
   ctx.fill();
+  ctx.stroke();
 
   // Falda posteriore NO illuminata
   ctx.fillStyle = rLit;
@@ -1414,6 +1603,7 @@ function drawPitchedHouse(
   ctx.lineTo(g1x, g1y);
   ctx.closePath();
   ctx.fill();
+  ctx.stroke();
 
   // Falda anteriore SE più scura
   ctx.fillStyle = rDark;
@@ -1424,10 +1614,11 @@ function drawPitchedHouse(
   ctx.lineTo(g1x, g1y);
   ctx.closePath();
   ctx.fill();
+  ctx.stroke();
 
   // Linea del colmo nitida
-  ctx.strokeStyle = "rgba(255, 224, 196, 0.35)";
-  ctx.lineWidth = 0.7;
+  ctx.strokeStyle = "rgba(255, 224, 196, 0.42)";
+  ctx.lineWidth = 0.8;
   ctx.beginPath();
   ctx.moveTo(g1x, g1y);
   ctx.lineTo(g2x, g2y);
@@ -1435,7 +1626,7 @@ function drawPitchedHouse(
 
   // Finestre o logge/portici accennati
   if (h >= 6.5) {
-    ctx.fillStyle = "rgba(42, 28, 22, 0.55)";
+    ctx.fillStyle = "rgba(42, 28, 22, 0.58)";
     ctx.fillRect(x - w * 0.48, y - h * 0.62, 1.4, 1.8);
     ctx.fillRect(x + d * 0.24, y - h * 0.58, 1.4, 1.8);
     if (h >= 9) {
@@ -1445,7 +1636,7 @@ function drawPitchedHouse(
   }
 }
 
-// Torre medievale in mattone o pietra (supporta inclinazione per la Garisenda)
+// Torre medievale hand-inked in mattone o pietra (supporta inclinazione per la Garisenda)
 function drawMasonryTower(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -1455,8 +1646,10 @@ function drawMasonryTower(
   leanPx: number,
   material: "brick" | "stone"
 ) {
+  const ink = material === "stone" ? "#423c32" : "#4a2f1e";
+
   // Ombra lunga proiettata verso SE
-  ctx.fillStyle = "rgba(18, 16, 14, 0.36)";
+  ctx.fillStyle = "rgba(18, 16, 14, 0.34)";
   ctx.beginPath();
   ctx.moveTo(x, y + 1);
   ctx.lineTo(x + h * 0.65 + leanPx, y + h * 0.25);
@@ -1468,7 +1661,11 @@ function drawMasonryTower(
   const hw = w * 0.72;
   const wallL = material === "brick" ? "#ca6446" : "#c8bfa9";
   const wallR = material === "brick" ? "#873822" : "#877d6b";
-  const topCol = material === "brick" ? "#dc8666" : "#ded7c4";
+  const topCol = material === "brick" ? "#e49d7a" : "#e2dbc8";
+
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.05;
+  ctx.lineJoin = "round";
 
   // Faccia sinistra NO
   ctx.fillStyle = wallL;
@@ -1479,6 +1676,7 @@ function drawMasonryTower(
   ctx.lineTo(x + leanPx, y - h);
   ctx.closePath();
   ctx.fill();
+  ctx.stroke();
 
   // Faccia destra SE
   ctx.fillStyle = wallR;
@@ -1489,12 +1687,30 @@ function drawMasonryTower(
   ctx.lineTo(x + leanPx, y - h);
   ctx.closePath();
   ctx.fill();
+  ctx.stroke();
 
-  // Cornicione sporgente / ballatoio in cima
+  // Sottili linee marcapiano lungo il fusto
+  if (h >= 18) {
+    ctx.strokeStyle = "rgba(42, 26, 18, 0.35)";
+    ctx.lineWidth = 0.65;
+    for (const frac of [0.35, 0.68]) {
+      const ly = y - h * frac;
+      const lx = x + leanPx * frac;
+      ctx.beginPath();
+      ctx.moveTo(lx - hw, ly - hw * 0.48);
+      ctx.lineTo(lx, ly);
+      ctx.lineTo(lx + hw, ly - hw * 0.48);
+      ctx.stroke();
+    }
+  }
+
+  // Cornicione sporgente / ballatoio merlato in cima
   const tx = x + leanPx;
   const ty = y - h;
-  const cw = hw * 1.15;
+  const cw = hw * 1.18;
   ctx.fillStyle = topCol;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.0;
   ctx.beginPath();
   ctx.moveTo(tx, ty + 1.5);
   ctx.lineTo(tx + cw, ty - cw * 0.48 + 1.5);
@@ -1502,9 +1718,13 @@ function drawMasonryTower(
   ctx.lineTo(tx - cw, ty - cw * 0.48 + 1.5);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = "rgba(38, 22, 16, 0.45)";
-  ctx.lineWidth = 0.7;
   ctx.stroke();
+
+  // Micro-merlatura leggera sul coronamento
+  ctx.fillStyle = topCol;
+  for (const mx of [-cw * 0.55, 0, cw * 0.55]) {
+    ctx.fillRect(tx + mx - 1.1, ty - cw * 0.56 - 1.4, 2.2, 1.8);
+  }
 
   // Cellina campanaria / bifora scura sotto la cima
   ctx.fillStyle = "#2f1b14";
@@ -1533,7 +1753,7 @@ function drawRocca(
   }
 }
 
-// Basilica / Duomo in cotto emiliano con facciata a capanna e piccola cupola
+// Basilica / Duomo in cotto emiliano con facciata a capanna, protiro e piccola cupola
 function drawDuomo(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -1542,20 +1762,39 @@ function drawDuomo(
   material: "brick" | "stone"
 ) {
   const tone: WallTone = material === "brick" ? "brick" : "stone";
+  const ink = material === "stone" ? "#423c32" : "#4a2f1e";
   drawPitchedHouse(ctx, x, y, 12 * scale, 16 * scale, 10 * scale, tone);
-  // Cupola / tiburio sul retro della navata
+  // Cupola / tiburio sul retro della navata con nervature
   const cx = x + 3 * scale;
   const cy = y - 14.5 * scale;
   ctx.fillStyle = material === "brick" ? "#b64a30" : "#787062";
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 0.9;
   ctx.beginPath();
   ctx.arc(cx, cy, 4.4 * scale, Math.PI, 0);
+  ctx.closePath();
   ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(255, 232, 198, 0.35)";
+  ctx.lineWidth = 0.65;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 4.4 * scale);
+  ctx.quadraticCurveTo(cx - 1.8 * scale, cy - 2.2 * scale, cx - 2.0 * scale, cy);
+  ctx.stroke();
+
   ctx.fillStyle = "#e8dac0";
   ctx.fillRect(cx - 0.8, cy - 5.8 * scale, 1.6, 2.2);
-  // Rosone sulla facciata
+  // Rosone sulla facciata + piccolo portale ad arco
   ctx.fillStyle = "#3a241c";
   ctx.beginPath();
   ctx.arc(x - 4.2 * scale, y - 6.8 * scale, 1.8 * scale, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x - 4.2 * scale, y - 2.4 * scale, 1.4 * scale, Math.PI, 0);
+  ctx.lineTo(x - 2.8 * scale, y - 0.6 * scale);
+  ctx.lineTo(x - 5.6 * scale, y - 0.6 * scale);
+  ctx.closePath();
   ctx.fill();
 }
 
@@ -1881,6 +2120,19 @@ function buildLandmarkBologna(): HTMLCanvasElement {
   ctx.fill();
   ctx.stroke();
 
+  // Accenno di porticato ad archetti sul bordo NO di Piazza Maggiore (Palazzo del Podestà)
+  ctx.fillStyle = "#c98e5e";
+  ctx.strokeStyle = "#4a2f1e";
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(cx - 19, cy - 3);
+  ctx.lineTo(cx - 2, cy - 11);
+  ctx.lineTo(cx - 2, cy - 14);
+  ctx.lineTo(cx - 19, cy - 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
   // Basilica di San Petronio
   drawDuomo(ctx, cx - 14, cy + 3, 1.12, "brick");
   drawCypress(ctx, cx - 30, cy + 7, 13);
@@ -1888,6 +2140,13 @@ function buildLandmarkBologna(): HTMLCanvasElement {
   // LE DUE TORRI: Asinelli altissima + Garisenda pendente!
   drawMasonryTower(ctx, cx + 11, cy - 1, 7.2, 46, 0, "brick");
   drawMasonryTower(ctx, cx + 23, cy + 3, 6.2, 25, 4.6, "brick");
+  // Pennone / cuspide simbolica sull'Asinelli
+  ctx.strokeStyle = "#4a2f1e";
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(cx + 11, cy - 51);
+  ctx.lineTo(cx + 11, cy - 56);
+  ctx.stroke();
 
   return c;
 }

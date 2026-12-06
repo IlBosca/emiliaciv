@@ -9,6 +9,14 @@ import {
 } from "../civTypes";
 import { ER_RIVERS_LIST, RIVERS_CATALOG, getRiverProfile } from "../data/riversCatalog";
 import {
+  ER_HUBS_LIST,
+  ER_RAILS_LIST,
+  ER_ROADS_LIST,
+  getHubProfile,
+  getRailProfile,
+  getRoadProfile,
+} from "../data/infraCatalog";
+import {
   PARKS_WIKI,
   WONDERS_CATALOG,
   getComuneWikiUrl,
@@ -19,8 +27,10 @@ import {
   HALF_SQRT3,
   SQRT3,
   hexToBoard,
+  hitTestRailPolyline,
   hitTestRiverLabel,
   hitTestRiverPolyline,
+  hitTestRoadPolyline,
   pointToSegmentDistSq,
 } from "../map/mapGeometry";
 
@@ -136,5 +146,41 @@ describe("mapGeometry", () => {
     // Rank 3 hidden at low zoom R=5 unless selected
     expect(hitTestRiverPolyline(65, 21, rivers, identity, 5, null)).toBeNull();
     expect(hitTestRiverPolyline(65, 21, rivers, identity, 14, null)).toBe("Rubicone");
+  });
+
+  it("validates infraCatalog (10 roads, 12 rails, 5 hubs) and hit-tests roads/rails", () => {
+    expect(ER_ROADS_LIST.length).toBe(10);
+    expect(ER_RAILS_LIST.length).toBe(12);
+    expect(ER_HUBS_LIST.length).toBe(5);
+    for (const r of ER_ROADS_LIST) {
+      expect(r.lengthErKm).toBeGreaterThan(0);
+      expect(r.wikiUrl.startsWith("https://it.wikipedia.org/wiki/")).toBe(true);
+    }
+    for (const rw of ER_RAILS_LIST) {
+      expect(rw.maxSpeedKmh).toBeGreaterThan(0);
+      expect(rw.wikiUrl.startsWith("https://it.wikipedia.org/wiki/")).toBe(true);
+    }
+    for (const hb of ER_HUBS_LIST) {
+      expect(hb.wikiUrl.startsWith("https://it.wikipedia.org/wiki/")).toBe(true);
+      expect(hb.officialUrl.startsWith("https://")).toBe(true);
+    }
+    expect(getRoadProfile("a1")?.name).toBe("Autostrada del Sole");
+    expect(getRailProfile("rail_mi_bo")?.kind).toBe("av");
+    expect(getHubProfile("air_blq")?.code).toBe("BLQ");
+
+    const identity = (gx: number, gy: number): [number, number] => [gx, gy];
+    const roads = [
+      { c: "m" as const, l: "A1", p: [[10, 50], [100, 50]] },
+      { c: "s" as const, p: [[10, 80], [100, 80]] },
+    ];
+    expect(hitTestRoadPolyline(45, 52, roads, identity, 10, null)).toBe("A1");
+    expect(hitTestRoadPolyline(45, 81, roads, identity, 10, null)).toBeNull();
+
+    const rails = [
+      { id: "rail_mi_bo", k: "av" as const, p: [[10, 120], [100, 120]] },
+      { id: "", k: "ctx" as const, p: [[10, 150], [100, 150]] },
+    ];
+    expect(hitTestRailPolyline(50, 122, rails, identity, 10, null)).toBe("rail_mi_bo");
+    expect(hitTestRailPolyline(50, 151, rails, identity, 10, null)).toBeNull();
   });
 });

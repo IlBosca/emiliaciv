@@ -1,4 +1,9 @@
 import { useState } from "react";
+import {
+  PictoCharacterSvg,
+  type PictoRole,
+  inferPictoRole,
+} from "./PictoCharacters";
 
 export function tierHexBg(pop: number): string {
   if (pop >= 500_000) return "linear-gradient(135deg, #279fc2, #186285)";
@@ -12,6 +17,7 @@ export interface PictoSeg {
   label: string;
   share: number;
   color: string;
+  role?: PictoRole;
   absCount?: number;
   unitLabel?: string;
 }
@@ -32,21 +38,38 @@ export function PictogramBar({
 
   const activeIdx = pinnedIdx ?? hoveredIdx;
 
-  // 20 omini stilizzati stile Civilization / ItaliaCiv con indice categoria
+  // 20 omini stilizzati per ruolo/categoria con varianti diversificate
   const totalIcons = 20;
-  const icons: { color: string; label: string; segIdx: number }[] = [];
+  const icons: {
+    color: string;
+    label: string;
+    segIdx: number;
+    role: PictoRole;
+    variant: number;
+  }[] = [];
   segments.forEach((seg, segIdx) => {
     const cnt = Math.round(seg.share * totalIcons);
+    const role = seg.role ?? inferPictoRole(seg.label);
     for (let i = 0; i < cnt && icons.length < totalIcons; i++) {
-      icons.push({ color: seg.color, label: seg.label, segIdx });
+      icons.push({
+        color: seg.color,
+        label: seg.label,
+        segIdx,
+        role,
+        variant: i,
+      });
     }
   });
   while (icons.length < totalIcons && segments.length > 0) {
     const lastIdx = segments.length - 1;
+    const lastSeg = segments[lastIdx];
+    const withinCount = icons.filter((x) => x.segIdx === lastIdx).length;
     icons.push({
-      color: segments[lastIdx].color,
-      label: segments[lastIdx].label,
+      color: lastSeg.color,
+      label: lastSeg.label,
       segIdx: lastIdx,
+      role: lastSeg.role ?? inferPictoRole(lastSeg.label),
+      variant: withinCount,
     });
   }
 
@@ -75,11 +98,16 @@ export function PictogramBar({
               }`}
               style={{ color: ic.color }}
               title={`${ic.label} (clicca per bloccare)`}
+              aria-label={ic.label}
               onMouseEnter={() => setHoveredIdx(ic.segIdx)}
               onMouseLeave={() => setHoveredIdx(null)}
               onClick={() => togglePin(ic.segIdx)}
             >
-              ♟
+              <PictoCharacterSvg
+                role={ic.role}
+                color={ic.color}
+                variant={ic.variant}
+              />
             </button>
           );
         })}

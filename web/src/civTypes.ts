@@ -668,7 +668,9 @@ export interface EmiliaCivData {
     peaks?: PeakItem[];
     roads: RoadPolyline[];
     roadFlares?: number[][][];
-    railways: number[][][];
+    roadComuni?: Record<string, number[]>;
+    railways: RailPolyline[];
+    railComuni?: Record<string, number[]>;
     wonders: WonderItem[];
     hubs: HubItem[];
     resources: ResourceItem[];
@@ -707,6 +709,14 @@ export interface RiverPolyline {
 export interface RoadPolyline {
   c: "m" | "p" | "s";
   l?: string;
+  p: number[][];
+}
+
+export type RailKind = "av" | "main" | "reg" | "ctx";
+
+export interface RailPolyline {
+  id: string;
+  k: RailKind;
   p: number[][];
 }
 
